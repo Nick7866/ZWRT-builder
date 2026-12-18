@@ -1,0 +1,24 @@
+#!/bin/sh
+# Bind ZTE NPU TUN offload for the EasyTier Pro tun0 interface.
+# Waits for tun0, applies the tested configuration, and re-applies if
+# EasyTier re-creates tun0 after a restart.
+
+NPU_TUN=""
+for x in /sys/bus/platform/devices/*.ethernet/npu_tun /sys/devices/platform/soc/*.ethernet/npu_tun; do
+	[ -e "$x" ] && NPU_TUN="$x" && break
+done
+
+[ -n "$NPU_TUN" ] || exit 0
+
+CFG="enable=1 auto=1 route=1 dev=tun0 lan=br-lan fakeip4=10.144.0.0/15 fakeip6=fc00::/18 bypass_ports=none bypass_ips=none acl_mode=blacklist acl_macs=none"
+
+while :; do
+	if [ -e /sys/class/net/tun0 ]; then
+		state="$(cat "$NPU_TUN" 2>/dev/null)"
+		case "$state" in
+			*enabled=1*active=1*bound_dev=tun0*) ;;
+			*) printf '%s\n' "$CFG" > "$NPU_TUN" 2>/dev/null ;;
+		esac
+	fi
+	sleep 5
+done
