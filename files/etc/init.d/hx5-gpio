@@ -1,0 +1,34 @@
+#!/bin/sh /etc/rc.common
+# Persist HX5-FM1Pro BOSA control GPIOs on the generic zte_g7615 DTB.
+# Must run before S45zte-pond so BOSA is powered before PON bring-up.
+# Use direction=high so the pin is configured as output-high atomically
+# (direction=out would drive low briefly and disturb RTL8221B/lan1).
+
+START=44
+STOP=15
+
+start() {
+	for spec in "548:pon-power-on" "526:bob-chip-reset" "515:pon-rx-apd-en"; do
+		g="${spec%%:*}"
+		name="${spec#*:}"
+		gpio="/sys/class/gpio/gpio${g}"
+
+		[ -e "$gpio" ] || echo "${g}" > /sys/class/gpio/export 2>/dev/null || true
+
+		if [ ! -e "$gpio" ]; then
+			logger -t hx5-gpio "gpio${g} (${name}) export failed"
+			continue
+		fi
+
+		if [ "$(cat "$gpio/direction" 2>/dev/null)" = "out" ] && [ "$(cat "$gpio/value" 2>/dev/null)" = "1" ]; then
+			logger -t hx5-gpio "gpio${g} (${name}) already out 1"
+			continue
+		fi
+
+		if echo high > "$gpio/direction" 2>/dev/null; then
+			logger -t hx5-gpio "gpio${g} (${name}) -> high"
+		else
+			logger -t hx5-gpio "gpio${g} (${name}) set high failed"
+		fi
+	done
+}
