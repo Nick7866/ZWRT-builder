@@ -274,6 +274,8 @@ jobs:
           bash scripts/run-in-env.sh '
             make defconfig
             make prereq
+            # Build flock first so parallel downloads of shared tarballs (e.g. gcc for initial/final) are serialized.
+            make tools/flock/compile
             make tools/download toolchain/download -j$(($(nproc) * 2))
             SMALL_FILES="$(find dl -maxdepth 2 -type f -size -1024c ! -path "dl/go-mod-cache/*" 2>/dev/null || true)"
             if [ -n "$SMALL_FILES" ]; then
