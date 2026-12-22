@@ -303,6 +303,16 @@
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
       "note": "维护者无此真机，未实测（ZX279132 四核，40M 64-bit FIT conf@132SG + 193M UBI，MT7976DN/MT7916AN Wi-Fi 6 开源 mt76）"
+    },
+    {
+      "slug": "cmdc_hx5-fm1pro",
+      "name": "CMDC HX5-FM1Pro (ZX279132, Syzygy prod-single-104)",
+      "category": "pon-wifi",
+      "group": "pon-wifi",
+      "wifi": true,
+      "has_sysupgrade": true,
+      "tested_by_maintainer": false,
+      "note": "维护者自持硬件，待实机验证（vid=155，Syzygy M6.17-OPEN prod-single-104：12M kernel + 1M bootmeta + 104M rootfs + 125M rootfs_data，MT7976/MT7916 开源 mt76）"
     }
   ]
 }

@@ -1,3 +1,0 @@
-#!/bin/sh
-[ -x /etc/init.d/hx5-gpio ] && /etc/init.d/hx5-gpio enable
-exit 0

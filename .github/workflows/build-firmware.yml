@@ -39,6 +39,7 @@ on:
           - zte_g7611v2
           - zte_g7615a
           - zte_hx5_fm1pro
+          - cmdc_hx5-fm1pro
           - zte_f7615mv30
           - zte_f7615mv3
           - zte_g7715v5
