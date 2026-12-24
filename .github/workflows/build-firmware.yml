@@ -1,14 +1,18 @@
 name: Build ZWRT Firmware (x86_64)
 
 on:
+  schedule:
+    # 每日自动构建：北京时间 17:00（UTC 09:00）编译 configs/daily-targets.txt 列出的机型
+    - cron: "0 9 * * *"
   workflow_dispatch:
     inputs:
       target:
-        description: "Target device or batch group (default: zte_f7005mv3 — maintainer's ONLY tested device)"
+        description: "Target device or batch group (daily = configs/daily-targets.txt; default: zte_f7005mv3 — maintainer's ONLY tested device)"
         type: choice
         default: "zte_f7005mv3"
         options:
           - zte_f7005mv3
+          - daily
           - all
           - pon-nowifi
           - pon-wifi
@@ -78,7 +82,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: build-firmware-${{ inputs.target || 'zte_f7005mv3' }}-${{ inputs.wifi_driver || 'mt76' }}
+  group: build-firmware-${{ github.event_name }}-${{ inputs.target || 'zte_f7005mv3' }}-${{ inputs.wifi_driver || 'mt76' }}
   cancel-in-progress: false
 
 env:
@@ -128,11 +132,19 @@ jobs:
       - name: Resolve inputs & build matrix
         id: matrix
         run: |
-          TARGET="${{ inputs.target || 'zte_f7005mv3' }}"
-          WIFI_DRIVER="${{ inputs.wifi_driver || 'mt76' }}"
-          PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
-          [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
-          BUILD_IB="${{ inputs.build_imagebuilder || false }}"
+          # Scheduled runs always build the daily target list; manual runs use workflow inputs.
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            TARGET="daily"
+            WIFI_DRIVER="mt76"
+            PUBLISH_APK_REPO="false"
+            BUILD_IB="false"
+          else
+            TARGET="${{ inputs.target || 'zte_f7005mv3' }}"
+            WIFI_DRIVER="${{ inputs.wifi_driver || 'mt76' }}"
+            PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
+            [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
+            BUILD_IB="${{ inputs.build_imagebuilder || false }}"
+          fi
 
           python3 scripts/plan-matrix.py \
             --devices configs/devices.json \
@@ -188,14 +200,22 @@ jobs:
           ZWRT_REF: ${{ inputs.zwrt_ref || 'next' }}
           ZWRT_SHA: ${{ steps.meta.outputs.zwrt_sha }}
         run: |
-          TARGET="${{ inputs.target || 'zte_f7005mv3' }}"
-          WIFI_DRIVER="${{ inputs.wifi_driver || 'mt76' }}"
+          # Scheduled runs always build the daily target list (firmware-only, no APK repo/Pages).
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            TARGET="daily"
+            WIFI_DRIVER="mt76"
+            PUBLISH_APK_REPO="false"
+            NO_CACHE="false"
+          else
+            TARGET="${{ inputs.target || 'zte_f7005mv3' }}"
+            WIFI_DRIVER="${{ inputs.wifi_driver || 'mt76' }}"
+            PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
+            [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
+            NO_CACHE="${{ inputs.no_cache }}"
+            [ -n "$NO_CACHE" ] || NO_CACHE="false"
+          fi
           PUBLISH_RELEASE="${{ inputs.publish_release }}"
           [ -n "$PUBLISH_RELEASE" ] || PUBLISH_RELEASE="true"
-          PUBLISH_APK_REPO="${{ inputs.publish_apk_repo }}"
-          [ -n "$PUBLISH_APK_REPO" ] || PUBLISH_APK_REPO="true"
-          NO_CACHE="${{ inputs.no_cache }}"
-          [ -n "$NO_CACHE" ] || NO_CACHE="false"
           ZWRT_BRANCH="next"
           if git ls-remote --exit-code --heads "$ZWRT_REPO" "refs/heads/${ZWRT_REF}" >/dev/null 2>&1; then
             ZWRT_BRANCH="$ZWRT_REF"

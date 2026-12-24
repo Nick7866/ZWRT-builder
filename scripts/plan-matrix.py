@@ -5,6 +5,7 @@ With CONFIG_ALL_KMODS=y + CONFIG_TARGET_PER_DEVICE_ROOTFS=y, all 30 ZWRT ZX27913
 boards share one unified kernel/vermagic and compile in a single build job with strict
 per-device rootfs package isolation:
   - Single device slug (e.g. zte_f7005mv3, zte_g7615av5, zte_zxslc-sr1010, ...)
+  - Daily scheduled group: daily (reads configs/daily-targets.txt, one job per device)
   - Batch groups: pon-nowifi, pon-wifi, routers
   - Full build across all ZWRT devices: all
 
@@ -19,10 +20,26 @@ import sys
 from pathlib import Path
 
 SR1010_DUALSLOT_SLUG = "zte_zxslc-sr1010"
+DAILY_TARGETS_FILE = "daily-targets.txt"
 
 
 def parse_bool(val: str) -> bool:
     return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def load_daily_targets(devices_path: str) -> list[str]:
+    """Read daily build device slugs from configs/daily-targets.txt (beside devices.json)."""
+    path = Path(devices_path).with_name(DAILY_TARGETS_FILE)
+    if not path.is_file():
+        raise SystemExit(f"ERROR: Daily target list not found: {path}")
+    slugs: list[str] = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            slugs.append(line)
+    if not slugs:
+        raise SystemExit(f"ERROR: Daily target list is empty: {path}")
+    return slugs
 
 
 def main() -> int:
@@ -108,6 +125,34 @@ def main() -> int:
             wifi="none",
             apk_repo=want_apk,
         )
+    elif target == "daily":
+        daily_slugs = load_daily_targets(args.devices)
+        unknown = [s for s in daily_slugs if s not in by_slug]
+        if unknown:
+            print(f"ERROR: Unknown daily target(s): {', '.join(unknown)}", file=sys.stderr)
+            return 1
+        for idx, slug in enumerate(daily_slugs):
+            dev = by_slug[slug]
+            if dev["wifi"]:
+                wifi = wifi_driver
+                tag = "mt76 开源" if wifi == "mt76" else "no-wifi"
+                jid = f"{slug}-{wifi}" if wifi != "none" else slug
+                label = f"{dev['name']} ({tag}) [untested]"
+            else:
+                wifi = "none"
+                jid = slug
+                tested_tag = "" if dev["tested_by_maintainer"] else " [untested]"
+                builtin = dev.get("wifi_builtin")
+                builtin_tag = f" ({builtin} 内置)" if builtin else ""
+                label = f"{dev['name']}{builtin_tag}{tested_tag}"
+            add_job(
+                job_id=jid,
+                label=label,
+                mode="single",
+                profiles=[slug],
+                wifi=wifi,
+                apk_repo=(want_apk and idx == 0),
+            )
     elif target == "pon-wifi":
         wifi_boards = pon_wifi + pon_wifi_ath12k
         tag = "mt76 开源" if wifi_driver == "mt76" else "no-wifi"
@@ -145,7 +190,7 @@ def main() -> int:
                 apk_repo=want_apk,
             )
     else:
-        valid = ["all", "pon-nowifi", "pon-wifi", "routers"] + sorted(by_slug.keys())
+        valid = ["all", "daily", "pon-nowifi", "pon-wifi", "routers"] + sorted(by_slug.keys())
         print(f"ERROR: Unknown target '{target}'. Valid targets: {', '.join(valid)}", file=sys.stderr)
         return 1
 

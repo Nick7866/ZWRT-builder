@@ -1,0 +1,5 @@
+# Daily scheduled build targets (used by .github/workflows/build-firmware.yml on schedule and target=daily)
+# One device slug per line (must exist in configs/devices.json); text after '#' is ignored.
+skyworth_sk-d847n
+cmdc_hx5-fm1pro
+zte_f7005mv3
