@@ -3,3 +3,4 @@
 skyworth_sk-d847n
 cmdc_hx5-fm1pro
 zte_f7005mv3
+zte_g7606v6
