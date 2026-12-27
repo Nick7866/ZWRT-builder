@@ -43,7 +43,6 @@
 | | `zte_g7606v6` | ZTE ZXHN G7606V6 *(联通 FTTR Wi-Fi 6)* | 开源 `mt76` | 无真机 / 未实测 | `vid=187`，16M `kernel` + 216M UBI，ZX279201A FTTR |
 | | `zte_g7611v2` | ZTE ZXHN G7611V2 *(FTTR Wi-Fi 6)* | 开源 `mt76` | 无真机 / 未实测 | 16M `kernel` + UBI，ZX279201 FTTR，上游暂缓仅产 `initramfs.itb` |
 | | `zte_g7615a` | ZTE ZXHN G7615A *(ZX279132)* | 开源 `mt76` | 无真机 / 未实测 | Syzygy 12M 64-bit FIT + 双 UBI，`vid=139` |
-| | `zte_hx5_fm1pro` | ZTE ZXHN HX5-FM1Pro *(移动 FTTR, ZX279132)* | 开源 `mt76` | 无真机 / 未实测 | 40M 64-bit FIT (`conf@132SG`) + 193M UBI，MT7976DN/MT7916AN |
 
 ### 无线驱动与单文件二次打包说明
 
