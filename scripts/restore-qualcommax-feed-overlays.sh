@@ -29,6 +29,28 @@ else
   echo "[INFO] mix repo has no tracked feeds/ overlay; skipping archive restore."
 fi
 
+# Upstream qosmio still ships the old qca-nss-ecm 0025 patch, which conflicts
+# with mix's replacement 0025-ecm-ppp-lockless-all.patch (applied on top of
+# the same source hunks and rejected by quilt). Remove the obsolete copy.
+rm -f "$SRC_DIR/feeds/nss_packages/qca-nss-ecm/patches/0025-ecm_interface-fix-ppp-deadlock-use-lockless-functions.patch"
+
+# qca-nss-ecm's upstream OpenWrt Makefile still passes flags via the
+# pre-6.15 EXTRA_CFLAGS= module variable (ignored by Linux 6.18 kbuild), and
+# its source needs the same warning suppressions that mix carries in its
+# untracked 0026-ecm-append-extra-cflags.patch. Adapt the package Makefile
+# after restoring the feed overlay so the build matches the mix tree.
+ECM_MAKEFILE="$SRC_DIR/feeds/nss_packages/qca-nss-ecm/Makefile"
+if [ -f "$ECM_MAKEFILE" ]; then
+  if grep -q 'EXTRA_CFLAGS="\$(EXTRA_CFLAGS)"' "$ECM_MAKEFILE"; then
+    sed -i 's|EXTRA_CFLAGS="\$(EXTRA_CFLAGS)"|CFLAGS_MODULE="$(EXTRA_CFLAGS)" CFLAGS_KERNEL="$(EXTRA_CFLAGS)"|' "$ECM_MAKEFILE"
+    echo "[OK] Adapted qca-nss-ecm Makefile to pass EXTRA_CFLAGS via CFLAGS_MODULE/CFLAGS_KERNEL"
+  fi
+  if ! grep -q 'Wno-missing-prototypes' "$ECM_MAKEFILE"; then
+    sed -i '/^define Build\/Compile/i EXTRA_CFLAGS+= -Wno-missing-declarations -Wno-missing-prototypes -Wno-empty-body -Wno-unused-variable' "$ECM_MAKEFILE"
+    echo "[OK] Added warning suppressions to qca-nss-ecm EXTRA_CFLAGS"
+  fi
+fi
+
 if [ -d "$LOCAL_PATCH_DIR" ]; then
   shopt -s nullglob
   patches=("$LOCAL_PATCH_DIR"/*.patch)
