@@ -9,7 +9,7 @@ set -euo pipefail
 #   run-in-env.sh "<bash command string>"
 
 CMD="${1:?Usage: run-in-env.sh <command>}"
-WORKDIR="${RUN_WORKDIR:-${ZWRT_DIR:-/workdir/zwrt}}"
+WORKDIR="${RUN_WORKDIR:-${SRC_DIR:-${ZWRT_DIR:-/workdir/zwrt}}}"
 
 if [ "${USE_DOCKER:-false}" = "true" ]; then
   : "${BUILD_IMAGE:?Missing BUILD_IMAGE}"
@@ -26,9 +26,10 @@ if [ "${USE_DOCKER:-false}" = "true" ]; then
     -e LANG=C.UTF-8
     -e LC_ALL=C.UTF-8
     -e TZ=UTC
+    -e SRC_DIR="${SRC_DIR:-${ZWRT_DIR:-/workdir/zwrt}}"
     -e ZWRT_DIR="${ZWRT_DIR:-/workdir/zwrt}"
     -e CCACHE_COMPILERCHECK="${CCACHE_COMPILERCHECK:-content}"
-    -e CCACHE_BASEDIR="${CCACHE_BASEDIR:-/workdir/zwrt}"
+    -e CCACHE_BASEDIR="${CCACHE_BASEDIR:-${SRC_DIR:-/workdir/zwrt}}"
   )
   # Only pass optional ccache vars when non-empty. Critically, ccache treats ANY
   # set boolean env var (even CCACHE_DISABLE="") as true.

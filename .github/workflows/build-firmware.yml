@@ -13,6 +13,7 @@ on:
         options:
           - zte_f7005mv3
           - daily
+          - cmcc_rax3000q
           - all
           - pon-nowifi
           - pon-wifi
@@ -89,6 +90,9 @@ env:
   BUILD_IMAGE: ghcr.io/nattsu39/zwrt-build-env:ubuntu24.04
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
   ZWRT_DIR: /workdir/zwrt
+  QUALCOMMAX_REPO: https://github.com/mix1988/openwrt-qualcommax-nss.git
+  QUALCOMMAX_REF: main
+  QUALCOMMAX_DIR: /workdir/qualcommax
   PAGES_URL: https://nattsu39.github.io/ZWRT-builder
   # Note: OpenWrt rules.mk exports CCACHE_NOCOMPRESS=true; actions/cache already compresses with zstd.
   CCACHE_SLOPPINESS: file_macro,locale,time_macros,pch_defines,random_seed
@@ -123,6 +127,16 @@ jobs:
       toolchain_key: ${{ steps.meta.outputs.toolchain_key }}
       toolchain_exists: ${{ steps.tc-check.outputs.exists }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
+      release_sha: ${{ steps.plan.outputs.release_sha }}
+      has_qualcommax: ${{ steps.matrix.outputs.has_qualcommax }}
+      qualcommax_sha: ${{ steps.qca-keys.outputs.qualcommax_sha }}
+      qualcommax_short_sha: ${{ steps.qca-keys.outputs.qualcommax_short_sha }}
+      qualcommax_kernel_version: ${{ steps.qca-keys.outputs.qualcommax_kernel_version }}
+      qualcommax_kernel_hash: ${{ steps.qca-keys.outputs.qualcommax_kernel_hash }}
+      qualcommax_feeds_hash: ${{ steps.qca-keys.outputs.qualcommax_feeds_hash }}
+      qualcommax_config_hash: ${{ steps.qca-keys.outputs.qualcommax_config_hash }}
+      qualcommax_toolchain_key: ${{ steps.qca-keys.outputs.qualcommax_toolchain_key }}
+      qualcommax_toolchain_exists: ${{ steps.qca-tc.outputs.exists }}
 
     steps:
       - name: Checkout ZWRT-builder
@@ -193,11 +207,49 @@ jobs:
             echo "[MISS] ${ASSET} not found — ensure-toolchain job will build it once before matrix fan-out."
           fi
 
+      - name: Resolve qualcommax source & cache keys
+        id: qca-keys
+        if: steps.matrix.outputs.has_qualcommax == 'true'
+        run: |
+          sudo mkdir -p /workdir
+          sudo chown "$(id -u):$(id -g)" /workdir
+          git clone --depth=1 --branch "$QUALCOMMAX_REF" "$QUALCOMMAX_REPO" "$QUALCOMMAX_DIR" || {
+            rm -rf "$QUALCOMMAX_DIR"
+            git clone --depth=1 "$QUALCOMMAX_REPO" "$QUALCOMMAX_DIR"
+            git -C "$QUALCOMMAX_DIR" fetch --depth=1 origin "$QUALCOMMAX_REF"
+            git -C "$QUALCOMMAX_DIR" checkout FETCH_HEAD
+          }
+          bash scripts/gen-qualcommax-config.sh "$QUALCOMMAX_DIR" /tmp/qualcommax-plan.config
+          bash scripts/compute-qualcommax-keys.sh "$QUALCOMMAX_DIR" /tmp/qualcommax-plan.config
+
+      - name: Check prebuilt qualcommax toolchain cache availability
+        id: qca-tc
+        if: steps.matrix.outputs.has_qualcommax == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ steps.qca-keys.outputs.qualcommax_toolchain_key }}
+          NO_CACHE: ${{ inputs.no_cache || false }}
+        run: |
+          if [ "$NO_CACHE" = "true" ]; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "[NO-CACHE] Skipping prebuilt qualcommax toolchain cache — ensure-qualcommax-toolchain will build a fresh toolchain."
+            exit 0
+          fi
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          if gh release view toolchain-cache -R "$GH_REPO" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$ASSET"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "[HIT] Prebuilt qualcommax toolchain ${ASSET} is available in release toolchain-cache."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "[MISS] qualcommax ${ASSET} not found — ensure-qualcommax-toolchain job will build it once."
+          fi
+
       - name: Finalize plan outputs
         id: plan
         env:
           ZWRT_REF: ${{ inputs.zwrt_ref || 'next' }}
           ZWRT_SHA: ${{ steps.meta.outputs.zwrt_sha }}
+          QUALCOMMAX_SHORT_SHA: ${{ steps.qca-keys.outputs.qualcommax_short_sha }}
         run: |
           # Scheduled runs always build the daily target list (firmware-only, no APK repo/Pages).
           if [ "${{ github.event_name }}" = "schedule" ]; then
@@ -232,7 +284,12 @@ jobs:
             fi
           fi
           BUILD_DATE="$(date -u +%Y%m%d-%H%M)"
-          TAG="${TARGET}-${BUILD_DATE}-${{ steps.meta.outputs.zwrt_short_sha }}"
+          if [ "$TARGET" = "cmcc_rax3000q" ] && [ -n "${QUALCOMMAX_SHORT_SHA:-}" ]; then
+            RELEASE_SHA="$QUALCOMMAX_SHORT_SHA"
+          else
+            RELEASE_SHA="${{ steps.meta.outputs.zwrt_short_sha }}"
+          fi
+          TAG="${TARGET}-${BUILD_DATE}-${RELEASE_SHA}"
           {
             echo "target=${TARGET}"
             echo "wifi_driver=${WIFI_DRIVER}"
@@ -241,6 +298,7 @@ jobs:
             echo "no_cache=${NO_CACHE}"
             echo "zwrt_branch=${ZWRT_BRANCH}"
             echo "release_tag=${TAG}"
+            echo "release_sha=${RELEASE_SHA}"
           } >> "$GITHUB_OUTPUT"
 
   ensure-toolchain:
@@ -372,15 +430,136 @@ jobs:
             gh release delete-asset toolchain-cache "$old" -R "$GH_REPO" -y || true
           done
 
+  ensure-qualcommax-toolchain:
+    name: Build Missing Qualcommax Toolchain Cache (once)
+    needs: plan
+    if: needs.plan.outputs.has_qualcommax == 'true' && needs.plan.outputs.qualcommax_toolchain_exists != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      SRC_DIR: /workdir/qualcommax
+      CCACHE_BASEDIR: /workdir/qualcommax
+      CCACHE_MAXSIZE: "1G"
+
+    steps:
+      - name: Checkout ZWRT-builder
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare build environment (free disk + pull Docker image)
+        run: bash scripts/prepare-build-env.sh
+
+      - name: Fetch pinned upstream mix1988/openwrt-qualcommax-nss
+        env:
+          QUALCOMMAX_SHA: ${{ needs.plan.outputs.qualcommax_sha }}
+        run: |
+          sudo mkdir -p /workdir
+          sudo chown "$(id -u):$(id -g)" /workdir
+          git init "$QUALCOMMAX_DIR"
+          git -C "$QUALCOMMAX_DIR" remote add origin "$QUALCOMMAX_REPO"
+          git -C "$QUALCOMMAX_DIR" fetch --depth=1 origin "$QUALCOMMAX_SHA"
+          git -C "$QUALCOMMAX_DIR" checkout FETCH_HEAD
+
+      - name: Generate qualcommax .config for toolchain build
+        run: |
+          bash scripts/gen-qualcommax-config.sh "$QUALCOMMAX_DIR" /tmp/qualcommax-toolchain.config
+          cp /tmp/qualcommax-toolchain.config "$QUALCOMMAX_DIR/.config"
+
+      - name: Configure and download tools + toolchain sources
+        run: |
+          bash scripts/run-in-env.sh '
+            make defconfig
+            make prereq
+            make tools/flock/compile
+            make tools/download toolchain/download -j$(($(nproc) * 2))
+            SMALL_FILES="$(find dl -maxdepth 2 -type f -size -1024c 2>/dev/null || true)"
+            if [ -n "$SMALL_FILES" ]; then
+              echo "[WARN] Removing suspicious <1KiB files in dl/ and retrying download:"
+              printf "%s\n" "$SMALL_FILES" | xargs -r ls -l
+              printf "%s\n" "$SMALL_FILES" | xargs -r rm -f
+              make tools/download toolchain/download -j$(($(nproc) * 2))
+            fi
+          '
+
+      - name: Compile tools + toolchain
+        run: |
+          if [ "${{ needs.plan.outputs.no_cache }}" = "true" ]; then
+            export CCACHE_DISABLE=1
+          else
+            unset CCACHE_DISABLE
+          fi
+          bash scripts/run-in-env.sh '
+            make tools/install -j$(($(nproc) + 1)) || make tools/install -j1 V=s
+            make toolchain/install -j$(($(nproc) + 1)) || make toolchain/install -j1 V=s
+          '
+
+      - name: Pack qualcommax toolchain tarball
+        env:
+          TOOLCHAIN_KEY: ${{ needs.plan.outputs.qualcommax_toolchain_key }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          TARBALL="/tmp/${ASSET}"
+          bash scripts/run-in-env.sh "bash '${GITHUB_WORKSPACE}/scripts/toolchain-cache.sh' pack '${QUALCOMMAX_DIR}' '${TARBALL}'"
+
+      - name: Upload fresh qualcommax toolchain artifact (no_cache mode)
+        if: needs.plan.outputs.no_cache == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qca-toolchain-fresh
+          path: /tmp/toolchain-${{ needs.plan.outputs.qualcommax_toolchain_key }}.tar.zst
+          retention-days: 1
+
+      - name: Upload qualcommax toolchain cache to GitHub Release
+        if: needs.plan.outputs.no_cache != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ needs.plan.outputs.qualcommax_toolchain_key }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          TARBALL="/tmp/${ASSET}"
+
+          if ! gh release view toolchain-cache -R "$GH_REPO" >/dev/null 2>&1; then
+            gh release create toolchain-cache \
+              -R "$GH_REPO" \
+              --target "${{ github.ref_name }}" \
+              --prerelease \
+              --title "Prebuilt Toolchain Cache" \
+              --notes "Automated tools & toolchain cache for ZWRT (ZX279133, Ubuntu 24.04 x86_64) and Qualcommax (RAX3000Q/QY, Ubuntu 24.04 x86_64)."
+          fi
+          gh release upload toolchain-cache "$TARBALL" -R "$GH_REPO" --clobber
+          rm -f "$TARBALL"
+
+          mapfile -t OLD_ASSETS < <(
+            gh release view toolchain-cache -R "$GH_REPO" --json assets \
+              --jq '.assets | map(select(.name | startswith("toolchain-qca-tc-ubuntu2404-x86_64-"))) | sort_by(.updatedAt) | reverse | .[3:] | .[].name'
+          )
+          for old in "${OLD_ASSETS[@]}"; do
+            [ -n "$old" ] || continue
+            gh release delete-asset toolchain-cache "$old" -R "$GH_REPO" -y || true
+          done
+
   build:
     name: Build ${{ matrix.label }}
-    needs: [plan, ensure-toolchain]
-    if: always() && needs.plan.result == 'success' && (needs.ensure-toolchain.result == 'success' || needs.ensure-toolchain.result == 'skipped')
+    needs: [plan, ensure-toolchain, ensure-qualcommax-toolchain]
+    if: >-
+      always()
+      && needs.plan.result == 'success'
+      && (needs.ensure-toolchain.result == 'success' || needs.ensure-toolchain.result == 'skipped')
+      && (needs.ensure-qualcommax-toolchain.result == 'success' || needs.ensure-qualcommax-toolchain.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      SRC_DIR: ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax' || '/workdir/zwrt' }}
+      CCACHE_BASEDIR: ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax' || '/workdir/zwrt' }}
 
     steps:
       - name: Checkout ZWRT-builder
@@ -397,6 +576,7 @@ jobs:
         run: bash scripts/prepare-build-env.sh
 
       - name: Fetch pinned upstream fxfall/ZWRT
+        if: matrix.source != 'qualcommax'
         env:
           ZWRT_SHA: ${{ needs.plan.outputs.zwrt_sha }}
         run: |
@@ -407,10 +587,24 @@ jobs:
           git -C "$ZWRT_DIR" fetch --depth=1 origin "$ZWRT_SHA"
           git -C "$ZWRT_DIR" checkout FETCH_HEAD
 
+      - name: Fetch pinned upstream mix1988/openwrt-qualcommax-nss
+        if: matrix.source == 'qualcommax'
+        env:
+          QUALCOMMAX_SHA: ${{ needs.plan.outputs.qualcommax_sha }}
+        run: |
+          sudo mkdir -p /workdir
+          sudo chown "$(id -u):$(id -g)" /workdir
+          git init "$QUALCOMMAX_DIR"
+          git -C "$QUALCOMMAX_DIR" remote add origin "$QUALCOMMAX_REPO"
+          git -C "$QUALCOMMAX_DIR" fetch --depth=1 origin "$QUALCOMMAX_SHA"
+          git -C "$QUALCOMMAX_DIR" checkout FETCH_HEAD
+
       - name: Apply upstream compatibility patches
+        if: matrix.source != 'qualcommax'
         run: python3 scripts/patch-upstream.py "$ZWRT_DIR"
 
       - name: Install custom rootfs files
+        if: matrix.source != 'qualcommax'
         run: |
           mkdir -p "$ZWRT_DIR/files"
           cp -a files/. "$ZWRT_DIR/files/"
@@ -420,12 +614,13 @@ jobs:
           EXTERNAL_PKGS_LOCK: ${{ needs.plan.outputs.external_pkgs_lock }}
         run: |
           bash scripts/sync-external-packages.sh install \
-            "$ZWRT_DIR" \
+            "$SRC_DIR" \
             configs/external-packages.conf \
             "$EXTERNAL_PKGS_LOCK"
 
       - name: Generate effective .config for ${{ matrix.id }}
         id: cfg
+        if: matrix.source != 'qualcommax'
         run: |
           CFG_FILE="/tmp/${{ matrix.id }}.effective.config"
           bash scripts/gen-config.sh \
@@ -438,8 +633,17 @@ jobs:
           echo "config_file=${CFG_FILE}" >> "$GITHUB_OUTPUT"
           echo "config_hash=$(cat "$CFG_FILE" configs/kmod-exclusions.conf | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
 
+      - name: Generate effective qualcommax .config for ${{ matrix.id }}
+        id: qcfg
+        if: matrix.source == 'qualcommax'
+        run: |
+          CFG_FILE="/tmp/${{ matrix.id }}.effective.config"
+          bash scripts/gen-qualcommax-config.sh "$QUALCOMMAX_DIR" "$CFG_FILE"
+          echo "config_file=${CFG_FILE}" >> "$GITHUB_OUTPUT"
+          echo "config_hash=$(cat "$CFG_FILE" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - name: Restore feeds/ cache
-        if: needs.plan.outputs.no_cache != 'true'
+        if: needs.plan.outputs.no_cache != 'true' && matrix.source != 'qualcommax'
         id: feeds-cache
         uses: actions/cache/restore@v4
         with:
@@ -449,6 +653,7 @@ jobs:
 
       - name: Update and install feeds
         id: feeds-ready
+        if: matrix.source != 'qualcommax'
         run: |
           if [ "${{ needs.plan.outputs.no_cache }}" != "true" ] \
              && [ "${{ needs.plan.outputs.feeds_pinned }}" = "true" ] \
@@ -467,29 +672,56 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Save feeds/ cache
-        if: needs.plan.outputs.no_cache != 'true' && steps.feeds-ready.outputs.ready == 'true' && steps.feeds-cache.outputs.cache-hit != 'true'
+        if: needs.plan.outputs.no_cache != 'true' && matrix.source != 'qualcommax' && steps.feeds-ready.outputs.ready == 'true' && steps.feeds-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /workdir/zwrt/feeds
           key: ${{ needs.plan.outputs.feeds_pinned == 'true' && format('feeds-pinned-{0}', needs.plan.outputs.feeds_hash) || format('feeds-float-{0}-{1}', needs.plan.outputs.feeds_hash, github.run_id) }}
+
+      - name: Restore qualcommax feeds/ cache
+        if: needs.plan.outputs.no_cache != 'true' && matrix.source == 'qualcommax'
+        id: qca-feeds-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /workdir/qualcommax/feeds
+          key: feeds-qualcommax-${{ needs.plan.outputs.qualcommax_feeds_hash }}
+          restore-keys: feeds-qualcommax-${{ needs.plan.outputs.qualcommax_feeds_hash }}
+
+      - name: Update and install qualcommax feeds
+        id: qca-feeds-ready
+        if: matrix.source == 'qualcommax'
+        run: |
+          if [ "${{ needs.plan.outputs.no_cache }}" != "true" ] && [ "${{ steps.qca-feeds-cache.outputs.cache-hit }}" = "true" ]; then
+            echo "[OK] qualcommax feeds/ restored from pinned cache; running feeds install -a only."
+            bash scripts/run-in-env.sh './scripts/feeds install -a'
+          else
+            bash scripts/run-in-env.sh "bash '${GITHUB_WORKSPACE}/scripts/prepare-qualcommax-feeds.sh' '${QUALCOMMAX_DIR}'"
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save qualcommax feeds/ cache
+        if: >-
+          needs.plan.outputs.no_cache != 'true'
+          && matrix.source == 'qualcommax'
+          && steps.qca-feeds-ready.outputs.ready == 'true'
+          && steps.qca-feeds-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /workdir/qualcommax/feeds
+          key: feeds-qualcommax-${{ needs.plan.outputs.qualcommax_feeds_hash }}
 
       - name: Restore dl/ source cache
         if: needs.plan.outputs.no_cache != 'true'
         id: dl-cache
         uses: actions/cache/restore@v4
         with:
-          path: /workdir/zwrt/dl
-          key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ needs.plan.outputs.kernel_hash }}
+          path: ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax/dl' || '/workdir/zwrt/dl' }}
+          key: dl-${{ matrix.cache_scope }}-${{ matrix.source == 'qualcommax' && steps.qcfg.outputs.config_hash || steps.cfg.outputs.config_hash }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_feeds_hash || needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_kernel_hash || needs.plan.outputs.kernel_hash }}
           restore-keys: |
             dl-${{ matrix.cache_scope }}-
-            dl-zx279133-
-            dl-pon-nowifi-
-            dl-zte_f7005mv3-
-            dl-toolchain-
-            dl-
 
       - name: Restore ccache
-        if: needs.plan.outputs.no_cache != 'true'
+        if: needs.plan.outputs.no_cache != 'true' && matrix.source != 'qualcommax'
         id: ccache-restore
         uses: actions/cache/restore@v4
         with:
@@ -501,8 +733,18 @@ jobs:
             ccache-pon-nowifi-${{ needs.plan.outputs.toolchain_key }}-
             ccache-zte_f7005mv3-${{ needs.plan.outputs.toolchain_key }}-
 
+      - name: Restore qualcommax ccache
+        if: needs.plan.outputs.no_cache != 'true' && matrix.source == 'qualcommax'
+        id: qca-ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: /workdir/qualcommax/.ccache
+          key: ccache-qualcommax-${{ needs.plan.outputs.qualcommax_toolchain_key }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-qualcommax-${{ needs.plan.outputs.qualcommax_toolchain_key }}-
+
       - name: Restore Go build & module cache
-        if: needs.plan.outputs.no_cache != 'true'
+        if: needs.plan.outputs.no_cache != 'true' && matrix.source != 'qualcommax'
         id: go-cache-restore
         uses: actions/cache/restore@v4
         with:
@@ -518,13 +760,21 @@ jobs:
             gocache-
 
       - name: Download fresh toolchain artifact (no_cache mode)
-        if: needs.plan.outputs.no_cache == 'true'
+        if: needs.plan.outputs.no_cache == 'true' && matrix.source != 'qualcommax'
         uses: actions/download-artifact@v4
         with:
           name: toolchain-fresh
           path: /tmp
 
+      - name: Download fresh qualcommax toolchain artifact (no_cache mode)
+        if: needs.plan.outputs.no_cache == 'true' && matrix.source == 'qualcommax'
+        uses: actions/download-artifact@v4
+        with:
+          name: qca-toolchain-fresh
+          path: /tmp
+
       - name: Download & restore prebuilt toolchain cache
+        if: matrix.source != 'qualcommax'
         env:
           GH_TOKEN: ${{ github.token }}
           TOOLCHAIN_KEY: ${{ needs.plan.outputs.toolchain_key }}
@@ -540,7 +790,25 @@ jobs:
           bash scripts/toolchain-cache.sh restore "$ZWRT_DIR" "/tmp/${ASSET}"
           rm -f "/tmp/${ASSET}"
 
+      - name: Download & restore prebuilt qualcommax toolchain cache
+        if: matrix.source == 'qualcommax'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLCHAIN_KEY: ${{ needs.plan.outputs.qualcommax_toolchain_key }}
+          NO_CACHE: ${{ needs.plan.outputs.no_cache }}
+        run: |
+          ASSET="toolchain-${TOOLCHAIN_KEY}.tar.zst"
+          if [ "$NO_CACHE" != "true" ]; then
+            echo "Downloading ${ASSET} from release toolchain-cache..."
+            gh release download toolchain-cache -R "$GH_REPO" -p "$ASSET" -D /tmp --clobber
+          else
+            echo "[NO-CACHE] Restoring freshly built ${ASSET} from current workflow run..."
+          fi
+          bash scripts/toolchain-cache.sh restore "$QUALCOMMAX_DIR" "/tmp/${ASSET}"
+          rm -f "/tmp/${ASSET}"
+
       - name: Configure persistent APK signing key
+        if: matrix.source != 'qualcommax'
         env:
           APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
         run: |
@@ -554,6 +822,7 @@ jobs:
           fi
 
       - name: Configure .config, prune unrelated kmods, pre-install APK feed & touch toolchain stamps
+        if: matrix.source != 'qualcommax'
         env:
           CFG_FILE: ${{ steps.cfg.outputs.config_file }}
           BUILD_MODE: ${{ matrix.mode }}
@@ -619,6 +888,29 @@ jobs:
               --wifi "$WIFI_MODE"
           fi
 
+      - name: Configure qualcommax .config & verify custom packages
+        if: matrix.source == 'qualcommax'
+        env:
+          CFG_FILE: ${{ steps.qcfg.outputs.config_file }}
+        run: |
+          cp "$CFG_FILE" "$QUALCOMMAX_DIR/.config"
+          bash scripts/run-in-env.sh '
+            make defconfig
+            make prereq
+            bash "$GITHUB_WORKSPACE/scripts/toolchain-cache.sh" touch "$SRC_DIR"
+
+            grep -q "^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_cmcc_rax3000q=y" .config
+            grep -q "^CONFIG_PACKAGE_luci-app-easytier-pro=y" .config
+            grep -q "^CONFIG_PACKAGE_luci-app-ttyd=y" .config
+            grep -q "^CONFIG_PACKAGE_luci-app-upnp=y" .config
+            grep -q "^CONFIG_PACKAGE_luci-app-wol=y" .config
+            grep -q "^CONFIG_PACKAGE_firewall4=y" .config
+            grep -q "^CONFIG_PACKAGE_curl=y" .config
+            ! grep -Eq "^CONFIG_PACKAGE_(msd_lite|luci-app-msd_lite|rtp2httpd|luci-app-rtp2httpd|udpxy|luci-app-udpxy|omcproxy|luci-app-omcproxy|luci-app-zte-iptv|frr|luci-app-frr|MAC80211_MESH|mesh11sd|wpad-mesh-openssl|wpad-mesh-mbedtls|wpad-mesh-wolfssl|kmod-qca-nss-drv-wifi-meshmgr)=[ym]$" .config
+            ! grep -Eq "^CONFIG_(ATH11K_NSS_MESH_SUPPORT|NSS_DRV_WIFI_MESH_ENABLE)=y$" .config
+            echo "[OK] Verified RAX3000Q config: EasyTier Pro + ttyd/UPnP/WoL/curl/firewall4 present; MESH/FRR/IPTV packages absent."
+          '
+
       - name: Download package sources
         id: dl-ready
         run: |
@@ -639,9 +931,9 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            /workdir/zwrt/dl
+            ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax/dl' || '/workdir/zwrt/dl' }}
             !/workdir/zwrt/dl/go-mod-cache
-          key: dl-${{ matrix.cache_scope }}-${{ steps.cfg.outputs.config_hash }}-${{ needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ needs.plan.outputs.kernel_hash }}
+          key: dl-${{ matrix.cache_scope }}-${{ matrix.source == 'qualcommax' && steps.qcfg.outputs.config_hash || steps.cfg.outputs.config_hash }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_feeds_hash || needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_kernel_hash || needs.plan.outputs.kernel_hash }}
 
       - name: Compile firmware
         run: |
@@ -650,45 +942,52 @@ jobs:
           else
             unset CCACHE_DISABLE
           fi
-          echo "=== Building ${{ matrix.id }} (${{ matrix.profiles }}, wifi=${{ matrix.wifi }}, docker=${USE_DOCKER}, no_cache=${{ needs.plan.outputs.no_cache }}) ==="
-          bash scripts/run-in-env.sh '
-            if [ -z "${CCACHE_DISABLE+x}" ] && [ -x "$ZWRT_DIR/staging_dir/host/bin/ccache" ]; then
-              CCACHE_DIR="$ZWRT_DIR/.ccache" "$ZWRT_DIR/staging_dir/host/bin/ccache" -z || true
-            fi
-            # IGNORE_ERRORS=m keeps all built-in (=y) & kernel failures fatal while preventing
-            # obscure Linux 7.3 out-of-tree =m kmods from aborting the entire firmware build.
-            make IGNORE_ERRORS=m -j$(($(nproc) + 1)) || make IGNORE_ERRORS=m -j1 V=s
-          '
+          if [ "${{ matrix.source }}" = "qualcommax" ]; then
+            echo "=== Building ${{ matrix.id }} (mix1988 qualcommax NSS, kernel=${{ needs.plan.outputs.qualcommax_kernel_version }}, docker=${USE_DOCKER}, no_cache=${{ needs.plan.outputs.no_cache }}) ==="
+            bash scripts/run-in-env.sh '
+              make -j$(($(nproc) + 1)) V=s || make -j1 V=s
+            '
+          else
+            echo "=== Building ${{ matrix.id }} (${{ matrix.profiles }}, wifi=${{ matrix.wifi }}, docker=${USE_DOCKER}, no_cache=${{ needs.plan.outputs.no_cache }}) ==="
+            bash scripts/run-in-env.sh '
+              if [ -z "${CCACHE_DISABLE+x}" ] && [ -x "$ZWRT_DIR/staging_dir/host/bin/ccache" ]; then
+                CCACHE_DIR="$ZWRT_DIR/.ccache" "$ZWRT_DIR/staging_dir/host/bin/ccache" -z || true
+              fi
+              # IGNORE_ERRORS=m keeps all built-in (=y) & kernel failures fatal while preventing
+              # obscure Linux 7.3 out-of-tree =m kmods from aborting the entire firmware build.
+              make IGNORE_ERRORS=m -j$(($(nproc) + 1)) || make IGNORE_ERRORS=m -j1 V=s
+            '
+          fi
 
       - name: Print ccache stats & prepare for saving
         id: ccache-prep
         if: always() && needs.plan.outputs.no_cache != 'true'
         run: |
-          mkdir -p "$ZWRT_DIR/.ccache"
-          if [ -x "$ZWRT_DIR/staging_dir/host/bin/ccache" ]; then
+          mkdir -p "$SRC_DIR/.ccache"
+          if [ -x "$SRC_DIR/staging_dir/host/bin/ccache" ]; then
             bash scripts/run-in-env.sh '
-              CCACHE_DIR="$ZWRT_DIR/.ccache" "$ZWRT_DIR/staging_dir/host/bin/ccache" -s || true
+              CCACHE_DIR="$SRC_DIR/.ccache" "$SRC_DIR/staging_dir/host/bin/ccache" -s || true
             '
           fi
-          CCACHE_KB="$(du -sk "$ZWRT_DIR/.ccache" | awk '{print $1}')"
+          CCACHE_KB="$(du -sk "$SRC_DIR/.ccache" | awk '{print $1}')"
           if [ "$CCACHE_KB" -ge 1024 ]; then
             echo "has_cache=true" >> "$GITHUB_OUTPUT"
-            du -sh "$ZWRT_DIR/.ccache"
+            du -sh "$SRC_DIR/.ccache"
           else
             echo "has_cache=false" >> "$GITHUB_OUTPUT"
-            echo "[WARN] $ZWRT_DIR/.ccache is only ${CCACHE_KB} KiB (<1 MiB); skipping cache save to avoid overwriting warm ccache."
+            echo "[WARN] $SRC_DIR/.ccache is only ${CCACHE_KB} KiB (<1 MiB); skipping cache save to avoid overwriting warm ccache."
           fi
 
       - name: Save ccache (always, preserves progress even on failure)
         if: always() && needs.plan.outputs.no_cache != 'true' && steps.ccache-prep.outputs.has_cache == 'true'
         uses: actions/cache/save@v4
         with:
-          path: /workdir/zwrt/.ccache
-          key: ccache-${{ matrix.cache_scope }}-${{ needs.plan.outputs.toolchain_key }}-${{ github.run_id }}
+          path: ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax/.ccache' || '/workdir/zwrt/.ccache' }}
+          key: ccache-${{ matrix.cache_scope }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_toolchain_key || needs.plan.outputs.toolchain_key }}-${{ github.run_id }}
 
       - name: Prepare Go build & module cache for saving
         id: go-cache-prep
-        if: always() && needs.plan.outputs.no_cache != 'true'
+        if: always() && needs.plan.outputs.no_cache != 'true' && matrix.source != 'qualcommax'
         run: |
           GO_BUILD_DIR="/workdir/zwrt/tmp/go-build"
           GO_MOD_DIR="/workdir/zwrt/dl/go-mod-cache"
@@ -736,7 +1035,7 @@ jobs:
           fi
 
       - name: Save Go build & module cache (always)
-        if: always() && needs.plan.outputs.no_cache != 'true' && steps.go-cache-prep.outputs.has_cache == 'true'
+        if: always() && needs.plan.outputs.no_cache != 'true' && matrix.source != 'qualcommax' && steps.go-cache-prep.outputs.has_cache == 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -832,6 +1131,7 @@ jobs:
           test -s "$(ls "${TARGET_BIN}"/*zte_zxslc-sr1010-initramfs.itb | head -n1)"
 
       - name: Repackage per-device firmware bundles (.zip) & checksums
+        if: matrix.source != 'qualcommax'
         run: |
           bash scripts/collect-artifacts.sh \
             "$ZWRT_DIR" \
@@ -843,6 +1143,18 @@ jobs:
             "${{ needs.plan.outputs.kernel_version }}" \
             "${{ needs.plan.outputs.zwrt_branch }}"
 
+      - name: Repackage RAX3000Q firmware bundle (.zip) & checksums
+        if: matrix.source == 'qualcommax'
+        run: |
+          bash scripts/collect-qualcommax.sh \
+            "$QUALCOMMAX_DIR" \
+            "${GITHUB_WORKSPACE}/output" \
+            "${{ matrix.id }}" \
+            "${{ matrix.profiles }}" \
+            "${{ needs.plan.outputs.qualcommax_sha }}" \
+            "${{ needs.plan.outputs.qualcommax_kernel_version }}" \
+            "main"
+
       - name: Upload firmware workflow artifact
         uses: actions/upload-artifact@v4
         with:
@@ -851,6 +1163,7 @@ jobs:
           retention-days: 14
 
       - name: Write job summary
+        if: matrix.source != 'qualcommax'
         run: |
           {
             echo "### Build Job Summary: \`${{ matrix.id }}\`"
@@ -874,6 +1187,25 @@ jobs:
             echo '```'
             ls -lh output/
             echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write qualcommax job summary
+        if: matrix.source == 'qualcommax'
+        run: |
+          {
+            echo "### Build Job Summary: \`${{ matrix.id }}\`"
+            echo "- **Label**: ${{ matrix.label }}"
+            echo "- **Source**: mix1988/openwrt-qualcommax-nss (\`main\` @ \`${{ needs.plan.outputs.qualcommax_short_sha }}\`, Linux \`${{ needs.plan.outputs.qualcommax_kernel_version }}\`)"
+            echo "- **Docker Build Env**: \`${USE_DOCKER:-false}\` (\`${BUILD_IMAGE}\`)"
+            echo "- **No-Cache Clean Build**: \`${{ needs.plan.outputs.no_cache }}\`"
+            echo "- **Qualcommax Toolchain Key**: \`${{ needs.plan.outputs.qualcommax_toolchain_key }}\`"
+            echo "- **Custom Packages**: \`luci-app-easytier-pro\`, \`luci-app-ttyd\`, \`luci-app-upnp\`, \`luci-app-wol\`, \`curl\`, \`firewall4\`"
+            echo "- **Removed Packages**: MESH 组网、FRR 组网、IPTV (\`msd_lite\` / \`rtp2httpd\` 等)"
+            echo ""
+            echo "#### Output Files"
+            echo '\`\`\`'
+            ls -lh output/
+            echo '\`\`\`'
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish-release:
@@ -901,6 +1233,10 @@ jobs:
           TARGET: ${{ needs.plan.outputs.target }}
           WIFI_DRIVER: ${{ needs.plan.outputs.wifi_driver }}
           DEPLOY_PAGES: ${{ needs.plan.outputs.deploy_pages }}
+          HAS_QUALCOMMAX: ${{ needs.plan.outputs.has_qualcommax }}
+          QUALCOMMAX_SHA: ${{ needs.plan.outputs.qualcommax_sha }}
+          QUALCOMMAX_SHORT_SHA: ${{ needs.plan.outputs.qualcommax_short_sha }}
+          QUALCOMMAX_KERNEL_VERSION: ${{ needs.plan.outputs.qualcommax_kernel_version }}
         run: |
           shopt -s nullglob
           SUM_FILES=(release-assets/*.sha256sums)
@@ -916,11 +1252,18 @@ jobs:
             echo "> [!WARNING]"
             echo "> **实机测试声明**：维护者本人**仅持有并实机测试过 \`ZTE ZXHN F7005MV3\` (\`zte_f7005mv3\`)** 一款设备。"
             echo "> 其余 29 款 ZWRT 机型（含 SR1010 路由、其他无 Wi-Fi 光猫、15 款 MT7916 Wi-Fi 6 光猫的开源 \`mt76\` 固件、G100S-17N3 的内置 \`mt7996e\` 固件及 G7715V5/SR7420 的内置 \`ath12k\` 固件）均基于上游配置自动云编译产出，**维护者无对应真机、未经实机验证**。刷机前请务必备份原厂关键分区并确认 TTL 救砖方案。"
+            if [ "$HAS_QUALCOMMAX" = "true" ]; then
+              echo "> \`AX3000Q (cmcc_rax3000q / RAX3000Q / RAX3000QY)\` 使用 mix1988/openwrt-qualcommax-nss 高通 NSS 源码构建，同样**未经维护者当次构建实机验证**。"
+            fi
             echo ""
             echo "- **Target**: \`${TARGET}\` (Wi-Fi driver mode: \`${WIFI_DRIVER}\`, parallel build jobs: \`${{ needs.plan.outputs.job_count }}\`)"
             echo "- **Upstream ZWRT**: [fxfall/ZWRT@${{ needs.plan.outputs.zwrt_branch }} (${{ needs.plan.outputs.zwrt_short_sha }})](https://github.com/fxfall/ZWRT/commit/${{ needs.plan.outputs.zwrt_sha }})"
             echo "- **Linux Kernel**: \`${{ needs.plan.outputs.kernel_version }}\`"
             echo "- **Toolchain Key**: \`${{ needs.plan.outputs.toolchain_key }}\`"
+            if [ "$HAS_QUALCOMMAX" = "true" ]; then
+              echo "- **Upstream Qualcommax (RAX3000Q/QY)**: [mix1988/openwrt-qualcommax-nss@main ($QUALCOMMAX_SHORT_SHA)](https://github.com/mix1988/openwrt-qualcommax-nss/commit/$QUALCOMMAX_SHA) (Linux \`$QUALCOMMAX_KERNEL_VERSION\`)"
+              echo "- **Qualcommax Toolchain Key**: \`${{ needs.plan.outputs.qualcommax_toolchain_key }}\`"
+            fi
             echo "- **Workflow Run**: [${{ github.run_id }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})"
             echo ""
             echo "### 固件整合包说明（单设备 / 单无线类型仅提供一个 .zip）"
@@ -931,6 +1274,9 @@ jobs:
             echo "- \`zwrt-<profile>-mt76-<sha>.zip\`：采用开源主线 \`mac80211\` / \`mt76\` 驱动（\`kmod-mt7915e\` + \`kmod-mt7916-firmware\` + \`wpad-openssl\` + \`zte-wlan-caldata\`）。"
             echo "- \`zwrt-zte_g7715v5-<sha>.zip\`：采用高通 QCN9224 Wi-Fi 7 开源 \`ath12k\` 驱动（上游板型内置 \`kmod-ath12k\` + \`ath12k-firmware-qcn9274\` + \`wpad-openssl\`）。"
             echo "- \`zte_f7615mv3\` 因上游首阶段暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
+            if [ "$HAS_QUALCOMMAX" = "true" ]; then
+              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`，已移除 MESH、FRR 与 IPTV 软件包。"
+            fi
             if [ "$DEPLOY_PAGES" = "true" ]; then
               echo ""
               echo "### 在线 APK 软件源（编译时已预置）"
@@ -958,7 +1304,7 @@ jobs:
           gh release create "$TAG" release-assets/* \
             -R "$GH_REPO" \
             --target "${{ github.ref_name }}" \
-            --title "ZWRT ${TARGET} (${{ needs.plan.outputs.zwrt_short_sha }})" \
+            --title "ZWRT ${TARGET} (${{ needs.plan.outputs.release_sha || needs.plan.outputs.zwrt_short_sha }})" \
             --notes-file "$NOTES_FILE"
 
   deploy-pages:

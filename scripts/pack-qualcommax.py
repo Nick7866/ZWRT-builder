@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Pack RAX3000Q/QY (AX3000Q) firmware outputs from mix1988/openwrt-qualcommax-nss."""
+import argparse
+import hashlib
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def human_size(n: int) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
+        n /= 1024.0
+    return f"{n} B"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--src-dir", required=True)
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--devices", required=True)
+    ap.add_argument("--job-id", required=True)
+    ap.add_argument("--profiles", required=True)
+    ap.add_argument("--source-sha", required=True)
+    ap.add_argument("--source-branch", default="main")
+    ap.add_argument("--kernel-ver", required=True)
+    args = ap.parse_args()
+
+    src_dir = Path(args.src_dir)
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    devices = {d["slug"]: d for d in json.loads(Path(args.devices).read_text(encoding="utf-8"))["devices"]}
+
+    target_bin = src_dir / "bin" / "targets" / "qualcommax" / "ipq50xx"
+    if not target_bin.is_dir():
+        print(f"ERROR: target output dir not found: {target_bin}", file=sys.stderr)
+        return 1
+
+    short_sha = args.source_sha[:8]
+    profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
+    buildinfo_files = [
+        target_bin / name
+        for name in ("config.buildinfo", "feeds.buildinfo", "version.buildinfo", "profiles.json")
+        if (target_bin / name).is_file()
+    ]
+
+    zip_checksums: list[str] = []
+    for slug in profiles:
+        dev = devices.get(slug)
+        if not dev:
+            print(f"ERROR: Unknown device slug: {slug}", file=sys.stderr)
+            return 1
+
+        images = sorted(
+            p for p in target_bin.glob(f"*{slug}*")
+            if p.is_file() and p.stat().st_size > 0 and (
+                p.name.endswith("-squashfs-sysupgrade.bin")
+                or p.name.endswith("-squashfs-factory.ubi")
+                or p.name.endswith("-squashfs-sysupgrade.ubi")
+                or p.name.endswith("-initramfs.itb")
+                or p.name.endswith("-squashfs-factory.bin")
+            )
+        )
+        if not images:
+            print(f"ERROR: no firmware images found for {slug} in {target_bin}", file=sys.stderr)
+            print("Available files:", file=sys.stderr)
+            for item in sorted(target_bin.iterdir()):
+                print(f"  {item.name}", file=sys.stderr)
+            return 1
+
+        zip_name = f"zwrt-{slug}-{short_sha}.zip"
+        zip_path = out_dir / zip_name
+        inner_sums: list[str] = []
+        for image in images:
+            inner_sums.append(f"{sha256_file(image)}  {image.name}")
+
+        readme_lines = [
+            f"{dev['name']} — OpenWrt 固件整合包",
+            "=" * 72,
+            f"设备 slug     : {slug}",
+            f"源码仓库      : https://github.com/mix1988/openwrt-qualcommax-nss",
+            f"源码分支/提交 : {args.source_branch} @ {args.source_sha}",
+            f"Linux 内核    : {args.kernel_ver}",
+            "",
+            "整合包内容:",
+        ]
+        for image in images:
+            readme_lines.append(f"  - {image.name} ({human_size(image.stat().st_size)})")
+        readme_lines += [
+            "  - sha256sums.txt",
+            "  - README.txt",
+            "  - buildinfo/ (config.buildinfo, feeds.buildinfo, version.buildinfo, profiles.json)",
+            "",
+            "固件说明:",
+            "  - 设备: 中国移动 RAX3000Q / RAX3000QY，市场型号 AX3000Q（IPQ5018 + QCN6122，ath11k 开源 Wi-Fi + NSS 加速）。",
+            "  - 源码基线: mix1988/openwrt-qualcommax-nss（非 fxfall/ZWRT），每日自动跟踪该仓库 main 分支。",
+            "  - 保留 mix1988 基线默认配置，并按其他构建机型的自定义项补充:",
+            "      EasyTier Pro (luci-app-easytier-pro)、LuCI ttyd、UPnP、WoL、curl、firewall4。",
+            "  - 已移除 MESH 组网、FRR 路由组网以及 IPTV 相关软件包",
+            "      (msd_lite / luci-app-msd_lite / rtp2httpd / luci-app-rtp2httpd 等)。",
+            "",
+            "刷机提示:",
+            "  - 原厂 U-Boot / TFTP 救砖方式通常使用 *-squashfs-factory.ubi；",
+            "  - 已刷 OpenWrt 的设备可在 LuCI / sysupgrade 中使用 *-squashfs-sysupgrade.bin；",
+            "  - 请先核对设备为 RAX3000Q/QY 再刷机，并自行保留原厂备份。",
+            "",
+            "测试声明:",
+            "  - mix1988 仓库声明其历史版本已在 RAX3000Q/QY 实机验证；",
+            "  - 本自动构建包由 ZWRT-builder CI 使用上游源码重新编译，维护者未对当次构建逐包实测。",
+            "",
+        ]
+
+        with zipfile.ZipFile(zip_path, mode="w") as zf:
+            for image in images:
+                zf.write(image, arcname=image.name, compress_type=zipfile.ZIP_STORED)
+            zf.writestr("sha256sums.txt", "\n".join(inner_sums) + "\n", compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("README.txt", "\n".join(readme_lines), compress_type=zipfile.ZIP_DEFLATED)
+            for bi in buildinfo_files:
+                zf.write(bi, arcname=f"buildinfo/{bi.name}", compress_type=zipfile.ZIP_DEFLATED)
+
+        zhash = sha256_file(zip_path)
+        zip_checksums.append(f"{zhash}  {zip_name}")
+        print(f"[OK] Packed {zip_name} ({human_size(zip_path.stat().st_size)}) "
+              f"with {len(images)} image(s) from {target_bin}")
+
+    (out_dir / f"{args.job_id}.sha256sums").write_text(
+        "\n".join(sorted(zip_checksums, key=lambda line: line.split()[-1])) + "\n",
+        encoding="utf-8",
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

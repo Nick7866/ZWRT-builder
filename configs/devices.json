@@ -303,6 +303,18 @@
       "has_sysupgrade": true,
       "tested_by_maintainer": false,
       "note": "维护者自持硬件，待实机验证（vid=155，Syzygy M6.17-OPEN prod-single-104：12M kernel + 1M bootmeta + 104M rootfs + 125M rootfs_data，MT7976/MT7916 开源 mt76）"
+    },
+    {
+      "slug": "cmcc_rax3000q",
+      "name": "CMCC RAX3000Q / RAX3000QY (AX3000Q, IPQ5018)",
+      "category": "qualcommax",
+      "group": "qualcommax",
+      "wifi": false,
+      "wifi_builtin": "ath11k",
+      "source": "qualcommax",
+      "has_sysupgrade": true,
+      "tested_by_maintainer": false,
+      "note": "中国移动 RAX3000Q/QY（AX3000Q，IPQ5018 + QCN6122）；源码使用 mix1988/openwrt-qualcommax-nss（OpenWrt 25.12 + NSS，Linux 6.18），ath11k 开源 Wi-Fi + NSS 硬件加速；未由维护者实测"
     }
   ]
 }

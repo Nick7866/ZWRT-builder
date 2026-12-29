@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Plan the GitHub Actions build matrix for ZWRT-builder.
 
-With CONFIG_ALL_KMODS=y + CONFIG_TARGET_PER_DEVICE_ROOTFS=y, all 30 ZWRT ZX279133/ZX279132
-boards share one unified kernel/vermagic and compile in a single build job with strict
-per-device rootfs package isolation:
+ZWRT devices (source = fxfall/ZWRT, ZX279133/ZX279132) share CONFIG_ALL_KMODS=y +
+CONFIG_TARGET_PER_DEVICE_ROOTFS=y and compile in a single build job with strict per-device
+rootfs package isolation:
   - Single device slug (e.g. zte_f7005mv3, zte_g7615av5, zte_zxslc-sr1010, ...)
   - Daily scheduled group: daily (reads configs/daily-targets.txt, one job per device)
   - Batch groups: pon-nowifi, pon-wifi, routers
   - Full build across all ZWRT devices: all
 
-All targets share `cache_scope="zx279133"` so single-device and full builds reuse the same
-warm 4 GiB ccache and dl/ cache and emit an identical LINUX_VERMAGIC.
+AX3000Q / RAX3000Q(QY) (source = qualcommax, mix1988/openwrt-qualcommax-nss) uses its own
+source tree, toolchain cache and configuration overlay. It can be selected by slug or via
+the daily target list and runs as an independent matrix job.
 """
 
 import argparse
@@ -21,10 +22,16 @@ from pathlib import Path
 
 SR1010_DUALSLOT_SLUG = "zte_zxslc-sr1010"
 DAILY_TARGETS_FILE = "daily-targets.txt"
+ZWRT_SOURCE = "zwrt"
+QUALCOMMAX_SOURCE = "qualcommax"
 
 
 def parse_bool(val: str) -> bool:
     return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def device_source(dev: dict) -> str:
+    return dev.get("source", ZWRT_SOURCE)
 
 
 def load_daily_targets(devices_path: str) -> list[str]:
@@ -60,12 +67,13 @@ def main() -> int:
     wifi_driver = args.wifi_driver
     target = args.target.strip()
 
-    all_slugs = [d["slug"] for d in devices]
-    pon_nowifi = [d["slug"] for d in devices if d["group"] == "pon-nowifi"]
-    pon_wifi = [d["slug"] for d in devices if d["group"] == "pon-wifi"]
-    pon_wifi_ath12k = [d["slug"] for d in devices if d["group"] == "pon-wifi-ath12k"]
-    router_dualslot = [d["slug"] for d in devices if d["group"] == "router-dualslot"]
-    router_ubi = [d["slug"] for d in devices if d["group"] == "router-ubi"]
+    zwrt_devices = [d for d in devices if device_source(d) == ZWRT_SOURCE]
+    all_slugs = [d["slug"] for d in zwrt_devices]
+    pon_nowifi = [d["slug"] for d in zwrt_devices if d["group"] == "pon-nowifi"]
+    pon_wifi = [d["slug"] for d in zwrt_devices if d["group"] == "pon-wifi"]
+    pon_wifi_ath12k = [d["slug"] for d in zwrt_devices if d["group"] == "pon-wifi-ath12k"]
+    router_dualslot = [d["slug"] for d in zwrt_devices if d["group"] == "router-dualslot"]
+    router_ubi = [d["slug"] for d in zwrt_devices if d["group"] == "router-ubi"]
 
     jobs = []
 
@@ -77,11 +85,12 @@ def main() -> int:
         wifi: str,
         cache_scope: str = "zx279133",
         apk_repo: bool = False,
+        source: str = ZWRT_SOURCE,
     ) -> None:
         # Upstream zte_zxslc-sr1010 uses embedded initramfs (no `with-initrd` in FIT recipe).
         # In multi-profile SEPARATE_INITRAMFS builds, rebuild sr1010's initramfs.itb in a quick
         # post-step inside the same job after all packages and the APK repo are staged.
-        sr1010_embedded = mode == "multi" and SR1010_DUALSLOT_SLUG in profiles
+        sr1010_embedded = mode == "multi" and SR1010_DUALSLOT_SLUG in profiles and source == ZWRT_SOURCE
         jobs.append(
             {
                 "id": job_id,
@@ -93,7 +102,21 @@ def main() -> int:
                 "apk_repo": apk_repo,
                 "build_ib": build_ib,
                 "sr1010_embedded_initramfs": sr1010_embedded,
+                "source": source,
             }
+        )
+
+    def add_qualcommax_job(dev: dict, job_id: str) -> None:
+        tested_tag = "" if dev["tested_by_maintainer"] else " [untested]"
+        add_job(
+            job_id=job_id,
+            label=f"{dev['name']} (mix1988 qualcommax NSS, ath11k 开源){tested_tag}",
+            mode="single",
+            profiles=[dev["slug"]],
+            wifi="ath11k",
+            cache_scope="qualcommax",
+            apk_repo=False,
+            source=QUALCOMMAX_SOURCE,
         )
 
     if target == "all":
@@ -131,8 +154,15 @@ def main() -> int:
         if unknown:
             print(f"ERROR: Unknown daily target(s): {', '.join(unknown)}", file=sys.stderr)
             return 1
+        first_zwrt_idx = next(
+            (i for i, s in enumerate(daily_slugs) if device_source(by_slug[s]) == ZWRT_SOURCE),
+            None,
+        )
         for idx, slug in enumerate(daily_slugs):
             dev = by_slug[slug]
+            if device_source(dev) == QUALCOMMAX_SOURCE:
+                add_qualcommax_job(dev, slug)
+                continue
             if dev["wifi"]:
                 wifi = wifi_driver
                 tag = "mt76 开源" if wifi == "mt76" else "no-wifi"
@@ -151,7 +181,7 @@ def main() -> int:
                 mode="single",
                 profiles=[slug],
                 wifi=wifi,
-                apk_repo=(want_apk and idx == 0),
+                apk_repo=(want_apk and idx == first_zwrt_idx),
             )
     elif target == "pon-wifi":
         wifi_boards = pon_wifi + pon_wifi_ath12k
@@ -166,7 +196,9 @@ def main() -> int:
         )
     elif target in by_slug:
         dev = by_slug[target]
-        if dev["wifi"]:
+        if device_source(dev) == QUALCOMMAX_SOURCE:
+            add_qualcommax_job(dev, target)
+        elif dev["wifi"]:
             tag = "mt76 开源" if wifi_driver == "mt76" else "no-wifi"
             jid = f"{target}-{wifi_driver}" if wifi_driver != "none" else target
             add_job(
@@ -195,6 +227,7 @@ def main() -> int:
         return 1
 
     deploy_pages = any(j["apk_repo"] for j in jobs)
+    has_qualcommax = any(j["source"] == QUALCOMMAX_SOURCE for j in jobs)
     multi_job = len(jobs) > 1
     matrix_json = json.dumps({"include": jobs}, ensure_ascii=False)
 
@@ -203,7 +236,7 @@ def main() -> int:
     print(f"Jobs ({len(jobs)}):")
     for j in jobs:
         print(
-            f"  - {j['id']:24s} | mode={j['mode']:6s} | wifi={j['wifi']:6s} | "
+            f"  - {j['id']:24s} | src={j['source']:11s} | mode={j['mode']:6s} | wifi={j['wifi']:6s} | "
             f"apk_repo={str(j['apk_repo']):5s} | sr1010_initrd={str(j['sr1010_embedded_initramfs']):5s} | "
             f"profiles={j['profiles']}"
         )
@@ -216,6 +249,7 @@ def main() -> int:
             fh.write(f"deploy_pages={'true' if deploy_pages else 'false'}\n")
             fh.write(f"multi_job={'true' if multi_job else 'false'}\n")
             fh.write(f"job_count={len(jobs)}\n")
+            fh.write(f"has_qualcommax={'true' if has_qualcommax else 'false'}\n")
     return 0
 
 
