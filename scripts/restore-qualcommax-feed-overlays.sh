@@ -42,3 +42,10 @@ if [ -d "$LOCAL_PATCH_DIR" ]; then
     done
   fi
 fi
+
+LOCAL_FILE_DIR="$SCRIPT_DIR/qualcommax-feed-files"
+if [ -d "$LOCAL_FILE_DIR" ]; then
+  cp -a "$LOCAL_FILE_DIR"/. "$SRC_DIR/feeds/nss_packages/"
+  echo "[OK] Installed builder feed files from $LOCAL_FILE_DIR:"
+  find "$LOCAL_FILE_DIR" -type f -printf '  - %P\n' | sort
+fi
