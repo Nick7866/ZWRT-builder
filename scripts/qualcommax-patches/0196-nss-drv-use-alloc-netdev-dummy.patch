@@ -72,17 +72,6 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	int_ctx->cause = cause;
  	err = request_irq(irq, nss_hal_handle_irq, 0, irq_name, int_ctx);
  	if (err) {
---- a/nss_hal/ipq95xx/nss_hal_pvt.c
-+++ b/nss_hal/ipq95xx/nss_hal_pvt.c
-@@ -888,7 +888,7 @@ static int __nss_hal_request_irq(struct
- 		return err;
- 	}
- 
--	netif_napi_add_weight(&nss_ctx->napi_ndev, &int_ctx->napi, napi_poll_cb, napi_wgt);
-+	netif_napi_add_weight(nss_ctx->napi_ndev, &int_ctx->napi, napi_poll_cb, napi_wgt);
- 	int_ctx->cause = cause;
- 	err = request_irq(irq, nss_hal_handle_irq, 0, irq_name, int_ctx);
- 	if (err) {
 --- a/nss_hal/nss_hal.c
 +++ b/nss_hal/nss_hal.c
 @@ -294,10 +294,14 @@ int nss_hal_probe(struct platform_device
