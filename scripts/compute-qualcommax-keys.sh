@@ -51,13 +51,15 @@ CONFIG_BUILD_IN_BLOB="$(git_obj_hash config/Config-build.in)"
 QCOM_TARGET_MK_BLOB="$(git_obj_hash target/linux/qualcommax/Makefile)"
 IPQ50XX_TARGET_MK_BLOB="$(git_obj_hash target/linux/qualcommax/ipq50xx/target.mk)"
 
-# Feed layout + pinned feed commits (feeds-state/README.md) affect downloaded source / build outputs.
+FEEDS_OVERLAY_TREE="$(git_obj_hash feeds)"
+# Feed layout + pinned feed commits (feeds-state/README.md) + mix-tracked feeds overlay affect downloaded source / build outputs.
 FEEDS_HASH="$(
   {
     sha256sum "$SRC_DIR/feeds.conf.default" | cut -d' ' -f1
     [ -f "$SRC_DIR/feeds-state/README.md" ] && sha256sum "$SRC_DIR/feeds-state/README.md" | cut -d' ' -f1
     [ -f "$SRC_DIR/feeds-state/packages-local-changes.diff" ] && sha256sum "$SRC_DIR/feeds-state/packages-local-changes.diff" | cut -d' ' -f1
     [ -f "$SRC_DIR/feeds-state/luci-local-changes.diff" ] && sha256sum "$SRC_DIR/feeds-state/luci-local-changes.diff" | cut -d' ' -f1
+    printf '%s\n' "$FEEDS_OVERLAY_TREE"
   } | sha256sum | cut -c1-16
 )"
 KERNEL_HASH="$(printf '%s' "$KERNEL_BLOB" | sha256sum | cut -c1-12)"

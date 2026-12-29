@@ -692,8 +692,8 @@ jobs:
         if: matrix.source == 'qualcommax'
         run: |
           if [ "${{ needs.plan.outputs.no_cache }}" != "true" ] && [ "${{ steps.qca-feeds-cache.outputs.cache-hit }}" = "true" ]; then
-            echo "[OK] qualcommax feeds/ restored from pinned cache; running feeds install -a only."
-            bash scripts/run-in-env.sh './scripts/feeds install -a'
+            echo "[OK] qualcommax feeds/ restored from pinned cache; restoring mix feed overlays and running feeds install -a only."
+            bash scripts/run-in-env.sh "bash '${GITHUB_WORKSPACE}/scripts/restore-qualcommax-feed-overlays.sh' '${QUALCOMMAX_DIR}' && ./scripts/feeds install -a"
           else
             bash scripts/run-in-env.sh "bash '${GITHUB_WORKSPACE}/scripts/prepare-qualcommax-feeds.sh' '${QUALCOMMAX_DIR}'"
           fi

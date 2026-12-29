@@ -3,6 +3,7 @@
 set -euo pipefail
 
 SRC_DIR="${1:?Usage: prepare-qualcommax-feeds.sh <qualcommax_src_dir>}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SRC_DIR"
 
 FEEDS_STATE="feeds-state/README.md"
@@ -96,6 +97,10 @@ apply_diff() {
 }
 apply_diff packages "feeds-state/packages-local-changes.diff"
 apply_diff luci "feeds-state/luci-local-changes.diff"
+
+# feeds update -a replaces feeds/nss_packages with upstream qosmio/nss-packages.
+# Restore the overlay files tracked in this repo before generating package symlinks.
+bash "$SCRIPT_DIR/restore-qualcommax-feed-overlays.sh" "$SRC_DIR"
 
 echo "=== feeds install -a ==="
 ./scripts/feeds install -a
