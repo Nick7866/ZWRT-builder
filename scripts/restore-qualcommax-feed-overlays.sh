@@ -10,6 +10,7 @@ set -euo pipefail
 SRC_DIR="${1:?Usage: restore-qualcommax-feed-overlays.sh <qualcommax_src_dir>}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCAL_PATCH_DIR="$SCRIPT_DIR/qualcommax-patches"
+LOCAL_ECM_PATCH_DIR="$SCRIPT_DIR/qualcommax-ecm-patches"
 cd "$SRC_DIR"
 
 if ! git -C "$SRC_DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
@@ -61,6 +62,20 @@ if [ -d "$LOCAL_PATCH_DIR" ]; then
     cp -f "${patches[@]}" "$dst/"
     for p in "${patches[@]}"; do
       echo "[OK] Installed builder patch feeds/nss_packages/qca-nss-drv/patches/$(basename "$p")"
+    done
+  fi
+fi
+
+if [ -d "$LOCAL_ECM_PATCH_DIR" ]; then
+  shopt -s nullglob
+  ecm_patches=("$LOCAL_ECM_PATCH_DIR"/*.patch)
+  shopt -u nullglob
+  if [ "${#ecm_patches[@]}" -gt 0 ]; then
+    dst="$SRC_DIR/feeds/nss_packages/qca-nss-ecm/patches"
+    mkdir -p "$dst"
+    cp -f "${ecm_patches[@]}" "$dst/"
+    for p in "${ecm_patches[@]}"; do
+      echo "[OK] Installed builder patch feeds/nss_packages/qca-nss-ecm/patches/$(basename "$p")"
     done
   fi
 fi
