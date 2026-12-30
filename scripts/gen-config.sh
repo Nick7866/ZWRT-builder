@@ -103,7 +103,8 @@ HAS_MT76_BOARD="false"
   # Apply any extra built-in (=y) customizations from configs/<profile>.config
   for p in "${PROFILE_LIST[@]}"; do
     if [ -f "configs/${p}.config" ]; then
-      EXTRA_LINES="$(grep -Ev '^(#|$|CONFIG_TARGET_|CONFIG_DEVEL=|CONFIG_CCACHE=|CONFIG_AUTOREMOVE=|CONFIG_BPF_TOOLCHAIN_|CONFIG_ALL_KMODS=|CONFIG_REPRODUCIBLE_DEBUG_INFO=|CONFIG_KERNEL_DEBUG_INFO=)' "configs/${p}.config" || true)"
+      EXTRA_LINES="$(grep -E '^(CONFIG_|# CONFIG_[A-Za-z0-9_]+ is not set$)' "configs/${p}.config" \
+        | grep -Ev '^(CONFIG_TARGET_|CONFIG_DEVEL=|CONFIG_CCACHE=|CONFIG_AUTOREMOVE=|CONFIG_BPF_TOOLCHAIN_|CONFIG_ALL_KMODS=|CONFIG_REPRODUCIBLE_DEBUG_INFO=|CONFIG_KERNEL_DEBUG_INFO=)' || true)"
       if [ -n "$EXTRA_LINES" ]; then
         echo ""
         echo "# Custom built-in packages from configs/${p}.config"
