@@ -949,6 +949,9 @@ jobs:
         id: dl-ready
         run: |
           bash scripts/run-in-env.sh '
+            if [ "${{ matrix.source }}" = "qualcommax" ]; then
+              export CURL_OPTIONS="--max-time 600 --speed-limit 1024 --speed-time 60"
+            fi
             make download -j$(($(nproc) * 2))
             SMALL_FILES="$(find dl -maxdepth 2 -type f -size -1024c ! -path "dl/go-mod-cache/*" 2>/dev/null || true)"
             if [ -n "$SMALL_FILES" ]; then
