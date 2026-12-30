@@ -599,10 +599,6 @@ jobs:
           git -C "$QUALCOMMAX_DIR" fetch --depth=1 origin "$QUALCOMMAX_SHA"
           git -C "$QUALCOMMAX_DIR" checkout FETCH_HEAD
 
-      - name: Apply qualcommax compatibility patches
-        if: matrix.source == 'qualcommax'
-        run: python3 scripts/patch-qualcommax.py "$QUALCOMMAX_DIR"
-
       - name: Apply upstream compatibility patches
         if: matrix.source != 'qualcommax'
         run: python3 scripts/patch-upstream.py "$ZWRT_DIR"
@@ -815,6 +811,10 @@ jobs:
           bash scripts/toolchain-cache.sh restore "$QUALCOMMAX_DIR" "/tmp/${ASSET}"
           rm -f "/tmp/${ASSET}"
 
+      - name: Apply qualcommax compatibility patches (after feeds/toolchain restore)
+        if: matrix.source == 'qualcommax'
+        run: python3 scripts/patch-qualcommax.py "$QUALCOMMAX_DIR"
+
       - name: Configure persistent APK signing key
         if: matrix.source != 'qualcommax'
         env:
@@ -914,6 +914,9 @@ jobs:
             grep -q "^CONFIG_PACKAGE_luci-app-wol=y" .config
             grep -q "^CONFIG_PACKAGE_firewall4=y" .config
             grep -q "^CONFIG_PACKAGE_curl=y" .config
+            echo "[INFO] sae-compat patch state:"
+            git status --short -- package/network/config/wifi-scripts || true
+            grep -n "sae-mixed\|sae-compat" package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/iface.uc | head -10 || true
             echo "[INFO] wpad/Argon/ZeroTier/OpenVPN config lines:"
             grep -E "^CONFIG_PACKAGE_(wpad-|luci-theme-argon|luci-i18n-argon-config-zh-cn|zerotier|luci-app-zerotier|luci-i18n-zerotier|openvpn|luci-app-openvpn|luci-i18n-openvpn-zh-cn)=" .config || true
             grep -q "^CONFIG_PACKAGE_wpad-openssl=y" .config || { echo "FAIL: wpad-openssl not selected"; exit 1; }
