@@ -50,6 +50,14 @@ if [ -f "$ECM_MAKEFILE" ]; then
     sed -i '/^define Build\/Compile/i EXTRA_CFLAGS+= -Wno-missing-declarations -Wno-missing-prototypes -Wno-empty-body -Wno-unused-variable' "$ECM_MAKEFILE"
     echo "[OK] Added warning suppressions to qca-nss-ecm EXTRA_CFLAGS"
   fi
+  # qca-nss-ecm's bonding offload calls QCA-specific bond_cb APIs that are
+  # not present in the Linux 6.18 kernel used by mix1988's tree (the 6.18
+  # target only carries the bond->id patch). Disable ECM bond offload so
+  # ecm_bond_notifier.c is excluded; normal kernel bonding still works.
+  if grep -q 'ECM_INTERFACE_BOND_ENABLE=y' "$ECM_MAKEFILE"; then
+    sed -i 's/ECM_INTERFACE_BOND_ENABLE=y/ECM_INTERFACE_BOND_ENABLE=n/' "$ECM_MAKEFILE"
+    echo "[OK] Disabled qca-nss-ecm bonding offload (bond_cb API absent on Linux 6.18)"
+  fi
 fi
 
 if [ -d "$LOCAL_PATCH_DIR" ]; then
