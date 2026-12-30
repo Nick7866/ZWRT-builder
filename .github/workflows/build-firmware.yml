@@ -599,6 +599,10 @@ jobs:
           git -C "$QUALCOMMAX_DIR" fetch --depth=1 origin "$QUALCOMMAX_SHA"
           git -C "$QUALCOMMAX_DIR" checkout FETCH_HEAD
 
+      - name: Apply qualcommax compatibility patches
+        if: matrix.source == 'qualcommax'
+        run: python3 scripts/patch-qualcommax.py "$QUALCOMMAX_DIR"
+
       - name: Apply upstream compatibility patches
         if: matrix.source != 'qualcommax'
         run: python3 scripts/patch-upstream.py "$ZWRT_DIR"
@@ -617,6 +621,10 @@ jobs:
             "$SRC_DIR" \
             configs/external-packages.conf \
             "$EXTERNAL_PKGS_LOCK"
+
+      - name: Install Argon theme package (qualcommax only)
+        if: matrix.source == 'qualcommax'
+        run: bash scripts/install-qualcommax-argon.sh "$QUALCOMMAX_DIR"
 
       - name: Generate effective .config for ${{ matrix.id }}
         id: cfg
@@ -906,9 +914,14 @@ jobs:
             grep -q "^CONFIG_PACKAGE_luci-app-wol=y" .config
             grep -q "^CONFIG_PACKAGE_firewall4=y" .config
             grep -q "^CONFIG_PACKAGE_curl=y" .config
-            ! grep -Eq "^CONFIG_PACKAGE_(msd_lite|luci-app-msd_lite|rtp2httpd|luci-app-rtp2httpd|udpxy|luci-app-udpxy|omcproxy|luci-app-omcproxy|luci-app-zte-iptv|frr|luci-app-frr|MAC80211_MESH|mesh11sd|wpad-mesh-openssl|wpad-mesh-mbedtls|wpad-mesh-wolfssl|kmod-qca-nss-drv-wifi-meshmgr)=[ym]$" .config
+            grep -q "^CONFIG_PACKAGE_wpad-openssl=y" .config
+            ! grep -q "^CONFIG_PACKAGE_wpad-basic-mbedtls=y" .config
+            grep -q "^CONFIG_PACKAGE_luci-theme-argon=y" .config
+            grep -q "^CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y" .config
+            ! grep -Eq "^CONFIG_PACKAGE_(msd_lite|luci-app-msd_lite|rtp2httpd|luci-app-rtp2httpd|udpxy|luci-app-udpxy|omcproxy|luci-app-omcproxy|luci-app-zte-iptv|frr|luci-app-frr|MAC80211_MESH|mesh11sd|wpad-mesh-openssl|wpad-mesh-mbedtls|wpad-mesh-wolfssl|kmod-qca-nss-drv-wifi-meshmgr|zerotier|luci-app-zerotier|luci-i18n-zerotier-zh-cn|openvpn-mbedtls|openvpn-openssl|openvpn-easy-rsa|luci-app-openvpn|luci-i18n-openvpn-zh-cn)=[ym]$" .config
             ! grep -Eq "^CONFIG_(ATH11K_NSS_MESH_SUPPORT|NSS_DRV_WIFI_MESH_ENABLE)=y$" .config
-            echo "[OK] Verified RAX3000Q config: EasyTier Pro + ttyd/UPnP/WoL/curl/firewall4 present; MESH/FRR/IPTV packages absent."
+            grep -q "case 'sae-compat':" package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/iface.uc
+            echo "[OK] Verified RAX3000Q config: EasyTier Pro + ttyd/UPnP/WoL/curl/firewall4 + wpad-openssl + Argon theme present; MESH/FRR/IPTV/ZeroTier/OpenVPN packages absent; sae-compat patch applied."
           '
 
       - name: Download package sources
@@ -1199,8 +1212,8 @@ jobs:
             echo "- **Docker Build Env**: \`${USE_DOCKER:-false}\` (\`${BUILD_IMAGE}\`)"
             echo "- **No-Cache Clean Build**: \`${{ needs.plan.outputs.no_cache }}\`"
             echo "- **Qualcommax Toolchain Key**: \`${{ needs.plan.outputs.qualcommax_toolchain_key }}\`"
-            echo "- **Custom Packages**: \`luci-app-easytier-pro\`, \`luci-app-ttyd\`, \`luci-app-upnp\`, \`luci-app-wol\`, \`curl\`, \`firewall4\`"
-            echo "- **Removed Packages**: MESH 组网、FRR 组网、IPTV (\`msd_lite\` / \`rtp2httpd\` 等)"
+            echo "- **Custom Packages**: \`luci-app-easytier-pro\`, \`luci-app-ttyd\`, \`luci-app-upnp\`, \`luci-app-wol\`, \`curl\`, \`firewall4\`, \`wpad-openssl\`, Argon 主题 (\`luci-theme-argon\`)"
+            echo "- **Removed Packages**: MESH 组网、FRR 组网、IPTV (\`msd_lite\` / \`rtp2httpd\` 等)、ZeroTier、OpenVPN"
             echo ""
             echo "#### Output Files"
             echo '\`\`\`'
@@ -1275,7 +1288,7 @@ jobs:
             echo "- \`zwrt-zte_g7715v5-<sha>.zip\`：采用高通 QCN9224 Wi-Fi 7 开源 \`ath12k\` 驱动（上游板型内置 \`kmod-ath12k\` + \`ath12k-firmware-qcn9274\` + \`wpad-openssl\`）。"
             echo "- \`zte_f7615mv3\` 因上游首阶段暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
             if [ "$HAS_QUALCOMMAX" = "true" ]; then
-              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`，已移除 MESH、FRR 与 IPTV 软件包。"
+              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`；已保留 Argon 主题、改用带 EAP/802.11k/v 支持的 \`wpad-openssl\`、修复 \`sae-compat\` 兼容模式，并移除 MESH、FRR、IPTV、ZeroTier 与 OpenVPN 软件包。"
             fi
             if [ "$DEPLOY_PAGES" = "true" ]; then
               echo ""
