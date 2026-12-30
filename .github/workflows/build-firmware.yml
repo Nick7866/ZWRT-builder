@@ -925,7 +925,7 @@ jobs:
             grep -q "^CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y" .config || { echo "FAIL: luci-i18n-argon-config-zh-cn not selected"; exit 1; }
             ! grep -Eq "^CONFIG_PACKAGE_(msd_lite|luci-app-msd_lite|rtp2httpd|luci-app-rtp2httpd|udpxy|luci-app-udpxy|omcproxy|luci-app-omcproxy|luci-app-zte-iptv|frr|luci-app-frr|MAC80211_MESH|mesh11sd|wpad-mesh-openssl|wpad-mesh-mbedtls|wpad-mesh-wolfssl|kmod-qca-nss-drv-wifi-meshmgr|zerotier|luci-app-zerotier|luci-i18n-zerotier-zh-cn|openvpn-mbedtls|openvpn-openssl|openvpn-easy-rsa|luci-app-openvpn|luci-i18n-openvpn-zh-cn)=[ym]$" .config || { echo "FAIL: forbidden package still selected"; exit 1; }
             ! grep -Eq "^CONFIG_(ATH11K_NSS_MESH_SUPPORT|NSS_DRV_WIFI_MESH_ENABLE)=y$" .config || { echo "FAIL: mesh config still enabled"; exit 1; }
-            grep -q "case 'sae-compat':" package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/iface.uc || { echo "FAIL: sae-compat patch missing"; exit 1; }
+            grep -q "case .sae-compat.:" package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/iface.uc || { echo "FAIL: sae-compat patch missing"; exit 1; }
             echo "[OK] Verified RAX3000Q config: EasyTier Pro + ttyd/UPnP/WoL/curl/firewall4 + wpad-openssl + Argon theme present; MESH/FRR/IPTV/ZeroTier/OpenVPN packages absent; sae-compat patch applied."
           '
 
