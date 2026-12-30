@@ -723,7 +723,9 @@ jobs:
         id: dl-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax/dl' || '/workdir/zwrt/dl' }}
+          path: |
+            ${{ matrix.source == 'qualcommax' && '/workdir/qualcommax/dl' || '/workdir/zwrt/dl' }}
+            !/workdir/zwrt/dl/go-mod-cache
           key: dl-${{ matrix.cache_scope }}-${{ matrix.source == 'qualcommax' && steps.qcfg.outputs.config_hash || steps.cfg.outputs.config_hash }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_feeds_hash || needs.plan.outputs.feeds_hash }}-${{ needs.plan.outputs.external_pkgs_hash }}-${{ matrix.source == 'qualcommax' && needs.plan.outputs.qualcommax_kernel_hash || needs.plan.outputs.kernel_hash }}
           restore-keys: |
             dl-${{ matrix.cache_scope }}-
