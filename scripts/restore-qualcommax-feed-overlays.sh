@@ -60,6 +60,17 @@ if [ -f "$ECM_MAKEFILE" ]; then
   fi
 fi
 
+# qca-nss-clients also passes its include paths and compat.h through
+# EXTRA_CFLAGS=, which Linux 6.18 kbuild ignores. Forward the same flags via
+# CFLAGS_MODULE/CFLAGS_KERNEL so headers like nss_api_if.h are found.
+CLIENTS_MAKEFILE="$SRC_DIR/feeds/nss_packages/qca-nss-clients/Makefile"
+if [ -f "$CLIENTS_MAKEFILE" ]; then
+  if grep -q 'EXTRA_CFLAGS="\$(EXTRA_CFLAGS) -include \$(PKG_BUILD_DIR)/compat.h"' "$CLIENTS_MAKEFILE"; then
+    sed -i 's|EXTRA_CFLAGS="\$(EXTRA_CFLAGS) -include \$(PKG_BUILD_DIR)/compat.h"|CFLAGS_MODULE="$(EXTRA_CFLAGS) -include $(PKG_BUILD_DIR)/compat.h" CFLAGS_KERNEL="$(EXTRA_CFLAGS) -include $(PKG_BUILD_DIR)/compat.h"|' "$CLIENTS_MAKEFILE"
+    echo "[OK] Adapted qca-nss-clients Makefile to pass EXTRA_CFLAGS via CFLAGS_MODULE/CFLAGS_KERNEL"
+  fi
+fi
+
 if [ -d "$LOCAL_PATCH_DIR" ]; then
   shopt -s nullglob
   patches=("$LOCAL_PATCH_DIR"/*.patch)
