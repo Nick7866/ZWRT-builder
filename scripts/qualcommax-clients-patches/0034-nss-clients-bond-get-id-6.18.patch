@@ -1,0 +1,31 @@
+--- a/compat.h
++++ b/compat.h
+@@ -12,4 +12,28 @@
+ #define compat_const
+ #endif
+ 
++#if defined(BONDING_SUPPORT) && LINUX_VERSION_CODE >= KERNEL_VERSION(6, 18, 0)
++#include <net/bonding.h>
++
++/*
++ * Linux 6.18 target only carries QCA's bond->id allocation patch; the
++ * upstream kernel dropped the QCA bond_get_id() helper that the NSS
++ * clients call. Re-implement it from struct bonding.id.
++ */
++static inline int bond_get_id(struct net_device *bond_dev)
++{
++	struct bonding *bond;
++
++	if (!((bond_dev->priv_flags & IFF_BONDING) &&
++	      (bond_dev->flags & IFF_MASTER)))
++		return -EINVAL;
++
++	bond = netdev_priv(bond_dev);
++	if (bond->id == ~0U)
++		return -1;
++
++	return (int)bond->id;
++}
++#endif
++
+ #endif /* _COMPAT_H */

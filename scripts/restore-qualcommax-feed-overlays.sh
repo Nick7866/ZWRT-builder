@@ -99,6 +99,21 @@ if [ -d "$LOCAL_ECM_PATCH_DIR" ]; then
   fi
 fi
 
+LOCAL_CLIENTS_PATCH_DIR="$SCRIPT_DIR/qualcommax-clients-patches"
+if [ -d "$LOCAL_CLIENTS_PATCH_DIR" ]; then
+  shopt -s nullglob
+  clients_patches=("$LOCAL_CLIENTS_PATCH_DIR"/*.patch)
+  shopt -u nullglob
+  if [ "${#clients_patches[@]}" -gt 0 ]; then
+    dst="$SRC_DIR/feeds/nss_packages/qca-nss-clients/patches"
+    mkdir -p "$dst"
+    cp -f "${clients_patches[@]}" "$dst/"
+    for p in "${clients_patches[@]}"; do
+      echo "[OK] Installed builder patch feeds/nss_packages/qca-nss-clients/patches/$(basename "$p")"
+    done
+  fi
+fi
+
 LOCAL_FILE_DIR="$SCRIPT_DIR/qualcommax-feed-files"
 if [ -d "$LOCAL_FILE_DIR" ]; then
   cp -a "$LOCAL_FILE_DIR"/. "$SRC_DIR/feeds/nss_packages/"
