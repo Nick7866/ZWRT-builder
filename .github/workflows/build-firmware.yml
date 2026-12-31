@@ -926,11 +926,24 @@ jobs:
             grep -q "^CONFIG_PACKAGE_firewall4=y" .config
             grep -q "^CONFIG_PACKAGE_curl=y" .config
             grep -q "^CONFIG_PACKAGE_luci-app-cpu-perf=y" .config || { echo "FAIL: luci-app-cpu-perf not selected"; exit 1; }
+            [ ! -e package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/status/include/19_cpu-perf.js ] || { echo "FAIL: cpu-perf overview include still present"; exit 1; }
+            [ -f package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js ] || { echo "FAIL: cpu-perf LuCI page missing"; exit 1; }
+            grep -q "CPU Freq Settings" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: ZWRT cpufreq-style CPU Freq page missing"; exit 1; }
+            grep -q "CPU Scaling Governor" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: CPU Frequency controls missing"; exit 1; }
+            ! grep -Eqi "pcie_aspm|pcieAspm|conservative|ondemand" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: removed CPU Performance UI options still present"; exit 1; }
+            ! grep -Eqi "pcie_aspm|conservative|ondemand" package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: removed CPU Performance config sections still present"; exit 1; }
+            [ -x package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup ] || { echo "FAIL: CPU Performance UCI cleanup script missing"; exit 1; }
+            grep -q "cr8808.archlabel" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js || { echo "FAIL: overview Architecture row patch missing"; exit 1; }
+            ! grep -q "cr8808.tempinfo" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js || { echo "FAIL: duplicate temperature row still rendered"; exit 1; }
+            grep -q "archdetail" target/linux/qualcommax/base-files/usr/libexec/rpcd/cr8808 || { echo "FAIL: cr8808 archdetail missing"; exit 1; }
             grep -q "^CONFIG_PACKAGE_zmeshd=y" .config || { echo "FAIL: zmeshd not selected"; exit 1; }
             grep -q "^CONFIG_PACKAGE_zmesh-ctl=y" .config || { echo "FAIL: zmesh-ctl not selected"; exit 1; }
             grep -q "^CONFIG_PACKAGE_luci-app-zmesh=y" .config || { echo "FAIL: luci-app-zmesh not selected"; exit 1; }
-            for p in 0973-clk-qcom-apss-ipq6018-detour-the-IPQ5018-CPU-through-GPLL0-on-a-rate-change.patch 0974-arm64-dts-qcom-ipq5018-let-the-CPU-boost-to-1296-MHz.patch 0975-clk-qcom-apss-ipq-pll-relock-the-IPQ5018-PLL-from-reset-on-a-rate-change.patch; do
+            for p in 0973-clk-qcom-apss-ipq6018-detour-the-IPQ5018-CPU-through-GPLL0-on-a-rate-change.patch 0974-arm64-dts-qcom-ipq5018-add-600-1200-1296-MHz-OPPs.patch 0975-clk-qcom-apss-ipq-pll-relock-the-IPQ5018-PLL-from-reset-on-a-rate-change.patch; do
               [ -f "target/linux/qualcommax/patches-6.18/$p" ] || { echo "FAIL: missing CPU frequency patch $p"; exit 1; }
+            done
+            for opp in opp-600000000 opp-1008000000 opp-1200000000 opp-1296000000; do
+              grep -q "$opp" target/linux/qualcommax/patches-6.18/0974-arm64-dts-qcom-ipq5018-add-600-1200-1296-MHz-OPPs.patch || { echo "FAIL: missing CPU OPP $opp"; exit 1; }
             done
             grep -Fq "set_scaling_max_freq()" package/kernel/mac80211/files/qca-nss-pbuf.init || { echo "FAIL: scaling_max_freq support missing"; exit 1; }
             grep -q "^  set_scaling_max_freq$" package/kernel/mac80211/files/qca-nss-pbuf.init || { echo "FAIL: scaling_max_freq not called in start"; exit 1; }
@@ -949,7 +962,7 @@ jobs:
             ! grep -Eq "^CONFIG_PACKAGE_(msd_lite|luci-app-msd_lite|rtp2httpd|luci-app-rtp2httpd|udpxy|luci-app-udpxy|omcproxy|luci-app-omcproxy|luci-app-zte-iptv|frr|luci-app-frr|MAC80211_MESH|mesh11sd|wpad-mesh-openssl|wpad-mesh-mbedtls|wpad-mesh-wolfssl|kmod-qca-nss-drv-wifi-meshmgr|zerotier|luci-app-zerotier|luci-i18n-zerotier-zh-cn|openvpn-mbedtls|openvpn-openssl|openvpn-easy-rsa|luci-app-openvpn|luci-i18n-openvpn-zh-cn)=[ym]$" .config || { echo "FAIL: forbidden package still selected"; exit 1; }
             ! grep -Eq "^CONFIG_(ATH11K_NSS_MESH_SUPPORT|NSS_DRV_WIFI_MESH_ENABLE)=y$" .config || { echo "FAIL: mesh config still enabled"; exit 1; }
             grep -q "case .sae-compat.:" package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/iface.uc || { echo "FAIL: sae-compat patch missing"; exit 1; }
-            echo "[OK] Verified RAX3000Q config: EasyTier Pro + ttyd/UPnP/WoL/curl/firewall4 + wpad-openssl + Argon theme + CPU Performance LuCI + ZMesh LuCI present; legacy MESH/FRR/IPTV/ZeroTier/OpenVPN packages absent; sae-compat + CPU frequency patches applied."
+            echo "[OK] Verified RAX3000Q config: EasyTier Pro + ttyd/UPnP/WoL/curl/firewall4 + wpad-openssl + Argon theme + CPU Performance LuCI + ZMesh LuCI present; legacy MESH/FRR/IPTV/ZeroTier/OpenVPN packages absent; sae-compat + CPU frequency patches applied; CPU Frequency overview block removed; duplicate temperature row removed; Architecture row patched; ZWRT-style CPU Freq page restyled and unused PCIe ASPM/Ondemand/Conservative options removed."
           '
 
       - name: Download package sources
@@ -1322,7 +1335,7 @@ jobs:
             echo "- \`zwrt-zte_g7715v5-<sha>.zip\`：采用高通 QCN9224 Wi-Fi 7 开源 \`ath12k\` 驱动（上游板型内置 \`kmod-ath12k\` + \`ath12k-firmware-qcn9274\` + \`wpad-openssl\`）。"
             echo "- \`zte_f7615mv3\` 因上游首阶段暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
             if [ "$HAS_QUALCOMMAX" = "true" ]; then
-              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`；已保留 Argon 主题、改用带 EAP/802.11k/v 支持的 \`wpad-openssl\`、修复 \`sae-compat\` 兼容模式；已加入 IPQ5018 CPU 调频（1008/1296 MHz，CPUFreq 补丁 + pbuf scaling_max_freq + \`luci-app-cpu-perf\`）及 ZMesh（\`zmeshd\` / \`zmesh-ctl\` / \`luci-app-zmesh\`），并移除旧 MESH、FRR、IPTV、ZeroTier 与 OpenVPN 软件包。"
+              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`；已保留 Argon 主题、改用带 EAP/802.11k/v 支持的 \`wpad-openssl\`、修复 \`sae-compat\` 兼容模式；已加入 IPQ5018 CPU 调频（600/1008/1200/1296 MHz，CPUFreq 补丁 + pbuf scaling_max_freq + \`luci-app-cpu-perf\` 调频页，页面样式改为 ZWRT cpufreq 风格并移除无用的 PCIe ASPM、Ondemand、Conservative 配置项）及 ZMesh（\`zmeshd\` / \`zmesh-ctl\` / \`luci-app-zmesh\`）；概览页已隐藏独立 CPU Frequency 区块及重复的温度行，架构行改为显示实时 CPU 频率/温度与 2.4G/5G Wi-Fi 温度；并移除旧 MESH、FRR、IPTV、ZeroTier 与 OpenVPN 软件包。"
             fi
             if [ "$DEPLOY_PAGES" = "true" ]; then
               echo ""

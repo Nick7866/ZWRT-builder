@@ -12,13 +12,32 @@ Patches applied to the upstream mix1988/openwrt-qualcommax-nss tree:
      Port kuncy7/openwrt-nss-edma's IPQ5018 CPU frequency scaling fixes:
        - detour the CPU through GPLL0 while the CPU PLL relocks;
        - drive the IPQ5018 CPU PLL with the Stromer Plus reset/relock path;
-       - add the 1296 MHz operating point (1008 MHz idle / 1296 MHz boost).
+       - add 600, 1200 and 1296 MHz operating points alongside the rated
+         1008 MHz OPP (600/1008/1200/1296 MHz available to schedutil).
   3. package/kernel/mac80211/files/qca-nss-pbuf.init and pbuf.uci:
      Add the optional pbuf.opt.scaling_max_freq boot-time CPU clock cap from
      kuncy7/openwrt-nss-edma, stop shipping scaling_governor=performance by
-     default (so the kernel's schedutil scales 1008<->1296 MHz), and install a
+     default (so the kernel's schedutil scales across the available
+     600/1008/1200/1296 MHz OPPs), and install a
      one-time uci-defaults migration that removes the old "performance" value
      from preserved /etc/config/pbuf on sysupgrade.
+  4. LuCI Overview cleanup and Architecture row (RAX3000Q build only):
+     - remove luci-app-cpu-perf's status-overview include (19_cpu-perf.js) so
+       the separate "CPU Frequency" block disappears while the Services ->
+       CPU Performance page stays available;
+     - extend the cr8808 rpcd status response with archlabel/archdetail and
+       patch 10_system.js so the Architecture row shows
+       "ARMv8 Cortex-A53 x 2 (1008MHz, CPU 52.0°C, Wi-Fi 48.0/50.0°C)" and
+       refreshes with the overview page poll;
+     - remove the standalone duplicate 温度 row from 10_system.js since CPU
+       and Wi-Fi temperatures now live in the Architecture row.
+  5. CPU Performance LuCI page (RAX3000Q build only):
+     - restyle luci-app-cpu-perf's cpu-perf.js after ZWRT's luci-app-cpufreq
+       view (single "CPU Freq Settings" form with one policy tab and
+       governor / min-freq / max-freq fields);
+     - drop the unused PCIe ASPM, Conservative governor and Ondemand governor
+       sections from the UI and default UCI config, and clean stale sections
+       on sysupgrade via uci-defaults.
 """
 from __future__ import annotations
 
@@ -69,8 +88,8 @@ set_scaling_max_freq() {
 """
 
 OLD_PBUF_UCI_LINE = "  option scaling_governor 'performance'\n"
-NEW_PBUF_UCI_LINES = """  # Unset by default: the kernel's schedutil scales 1008 MHz idle to 1296 MHz
-  # under load on IPQ5018. Uncomment to force a specific governor.
+NEW_PBUF_UCI_LINES = """  # Unset by default: the kernel's schedutil scales across the 600/1008/1200/
+  # 1296 MHz OPPs on IPQ5018. Uncomment to force a specific governor.
   # option scaling_governor 'performance'
   # Optional boot-time ceiling for the CPU clock in kHz. Unset uses every OPP;
   # 1008000 keeps the rated 1008 MHz for a chip that is not stable at 1296 MHz.
@@ -201,6 +220,381 @@ def patch_pbuf_scaling(src_dir: Path) -> None:
         print(f"[OK] {makefile_path} already installs pbuf-governor.defaults; skipping.")
 
 
+CPU_PERF_OVERVIEW_INCLUDE = (
+    "package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/"
+    "status/include/19_cpu-perf.js"
+)
+OVERVIEW_SYSTEM_JS = (
+    "feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/"
+    "status/include/10_system.js"
+)
+CR8808_RPCD = "target/linux/qualcommax/base-files/usr/libexec/rpcd/cr8808"
+
+
+def remove_cpu_perf_overview(src_dir: Path) -> None:
+    """Drop the standalone CPU Frequency block from Status -> Overview.
+
+    luci-app-cpu-perf still provides the Services -> CPU Performance page and
+    its rpcd backend; only its status-overview include is removed.
+    """
+    include = src_dir / CPU_PERF_OVERVIEW_INCLUDE
+    if not include.exists():
+        print(f"[OK] {include} already absent; skipping overview include removal.")
+        return
+    include.unlink()
+    print(f"[OK] Removed {include} (CPU Frequency overview block).")
+    for directory in (include.parent, include.parent.parent, include.parent.parent.parent):
+        try:
+            directory.rmdir()
+        except OSError:
+            break
+
+
+TEMP_ROW_BLOCK = """\t\t/* temperature row goes between Architecture and Target Platform */
+\t\tif (cr8808.tempinfo)
+\t\t\tfields.splice(6, 0, '温度', cr8808.tempinfo);
+
+"""
+
+
+def patch_overview_architecture(src_dir: Path) -> None:
+    """Show details in Architecture row and drop the duplicate temperature row."""
+    view = src_dir / OVERVIEW_SYSTEM_JS
+    if not view.is_file():
+        raise FileNotFoundError(f"LuCI status overview view not found: {view}")
+    content = view.read_text(encoding="utf-8")
+    changed = []
+
+    if "cr8808.archdetail" not in content:
+        if "callCr8808Status" not in content or "cr8808" not in content:
+            raise RuntimeError(
+                f"{view} does not contain the mix1988 cr8808 overview hook; "
+                "cannot wire Architecture row details."
+            )
+        old_line = "\t\t\t_('Architecture'),     boardinfo.system,\n"
+        new_line = (
+            "\t\t\t_('Architecture'),     "
+            "(cr8808.archlabel || boardinfo.system || '?') + "
+            "(cr8808.archdetail ? ' (' + cr8808.archdetail + ')' : ''),\n"
+        )
+        if old_line not in content:
+            raise RuntimeError(
+                f"{view} does not contain expected Architecture field line; "
+                "cannot wire Architecture row details."
+            )
+        content = content.replace(old_line, new_line, 1)
+        changed.append("archlabel/archdetail in Architecture row")
+
+    if "cr8808.tempinfo" in content:
+        if TEMP_ROW_BLOCK not in content:
+            raise RuntimeError(
+                f"{view} references cr8808.tempinfo but the temperature row block "
+                "does not match the expected snippet; cannot remove duplicate row."
+            )
+        content = content.replace(TEMP_ROW_BLOCK, "", 1)
+        changed.append("removed standalone 温度 row")
+
+    if not changed:
+        print(f"[OK] {view} already has Architecture details and no duplicate 温度 row; skipping.")
+        return
+
+    view.write_text(content, encoding="utf-8")
+    print(f"[OK] Patched {view}: " + "; ".join(changed) + ".")
+
+
+CR8808_ARCH_HELPERS = r"""
+# --- architecture label + realtime CPU frequency -----------------------------
+cpu_arch_label() {
+	local arch part cores label
+	[ -r "$PROC/cpuinfo" ] || return 0
+	cores=$(grep -c '^processor[[:space:]]*:' "$PROC/cpuinfo" 2>/dev/null)
+	arch=$(awk -F: '/^CPU architecture[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$PROC/cpuinfo" 2>/dev/null)
+	part=$(awk -F: '/^CPU part[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }' "$PROC/cpuinfo" 2>/dev/null)
+	[ -n "$arch" ] || arch=8
+	case "$part" in
+		0xd03) label="ARMv${arch} Cortex-A53" ;;
+		0xc09) label="ARMv${arch} Cortex-A9" ;;
+		*) label="" ;;
+	esac
+	[ -n "$label" ] && [ "$cores" -gt 0 ] && printf '%s x %s' "$label" "$cores"
+}
+
+cpu_freq_mhz() {
+	local f v
+	for f in \
+		"$SYS/devices/system/cpu/cpufreq/policy0/cpuinfo_cur_freq" \
+		"$SYS/devices/system/cpu/cpufreq/policy0/scaling_cur_freq"; do
+		v=$(cat "$f" 2>/dev/null)
+		case "$v" in ''|*[!0-9]*) continue ;; esac
+		[ "$v" -gt 0 ] || continue
+		echo $(( (v + 500) / 1000 ))
+		return 0
+	done
+	v=$(cat "$SYS/kernel/debug/clk/cpu/clk_rate" 2>/dev/null)
+	case "$v" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$v" -gt 0 ] || return 1
+	echo $(( (v + 500000) / 1000000 ))
+}
+
+fmt_temp_or_dash() {
+	if [ -n "$1" ]; then
+		fmt1 "$1"
+	else
+		printf '%s' '-'
+	fi
+}
+"""
+
+
+OLD_CR8808_FMT = """# milli-degrees -> "52.0"
+fmt1() { printf '%s.%s' "$(( $1 / 1000 ))" "$(( ($1 % 1000) / 100 ))"; }
+"""
+NEW_CR8808_FMT = OLD_CR8808_FMT + CR8808_ARCH_HELPERS
+
+OLD_CR8808_BAND_FALLBACK = """		else
+			b=$n
+		fi
+		echo "$n $b" >> "$BANDS"
+"""
+NEW_CR8808_BAND_FALLBACK = """		elif [ "$n" = phy0 ]; then
+			b=2.4G
+		elif [ "$n" = phy1 ]; then
+			b=5G
+		else
+			b=$n
+		fi
+		echo "$n $b" >> "$BANDS"
+"""
+
+OLD_CR8808_SENSOR_RESET = """	SENSORS_JSON=""
+	TEMP_CPU=""
+	WIFI_TEMPS=""
+"""
+NEW_CR8808_SENSOR_RESET = """	SENSORS_JSON=""
+	TEMP_CPU=""
+	WIFI_TEMPS=""
+	TEMP_24=""
+	TEMP_5G=""
+"""
+
+OLD_CR8808_ADD_SENSOR = r"""	add_sensor() {   # $1 label, $2 milli-degrees (micro-degrees tolerated), $3 kind
+		l=$(txt "$1"); t=$(num "$2")
+		[ "$t" -gt 0 ] || return 0
+		[ "$t" -gt 200000 ] && t=$(( t / 1000 ))
+		[ "$t" -ge 1000 ] && [ "$t" -le 150000 ] || return 0
+
+		[ -n "$SENSORS_JSON" ] && SENSORS_JSON="$SENSORS_JSON,"
+		SENSORS_JSON="$SENSORS_JSON{\"label\":\"$l\",\"temp\":$(( t / 1000 ))}"
+
+		case "$3" in
+			cpu)  [ -z "$TEMP_CPU" ] && TEMP_CPU=$t ;;
+			phy)  WIFI_TEMPS="$WIFI_TEMPS $t" ;;
+		esac
+	}
+"""
+NEW_CR8808_ADD_SENSOR = r"""	add_sensor() {   # $1 label, $2 milli-degrees (micro-degrees tolerated), $3 kind, $4 band
+		l=$(txt "$1"); t=$(num "$2")
+		[ "$t" -gt 0 ] || return 0
+		[ "$t" -gt 200000 ] && t=$(( t / 1000 ))
+		[ "$t" -ge 1000 ] && [ "$t" -le 150000 ] || return 0
+
+		[ -n "$SENSORS_JSON" ] && SENSORS_JSON="$SENSORS_JSON,"
+		SENSORS_JSON="$SENSORS_JSON{\"label\":\"$l\",\"temp\":$(( t / 1000 ))}"
+
+		case "$3" in
+			cpu)  [ -z "$TEMP_CPU" ] && TEMP_CPU=$t ;;
+			phy)
+				WIFI_TEMPS="$WIFI_TEMPS $t"
+				case "$4" in
+					2.4G) [ -z "$TEMP_24" ] && TEMP_24=$t ;;
+					5G)   [ -z "$TEMP_5G" ] && TEMP_5G=$t ;;
+				esac
+				;;
+		esac
+	}
+"""
+
+OLD_CR8808_HWMON = """		n=$(cat "$h/name" 2>/dev/null)
+		p=""; kind=other
+		case "$dev" in */phy[0-9]*) p=${dev##*/}; kind=phy ;; esac
+		if [ -n "$p" ]; then
+			label="$(band_of "$p") ($p)"
+		else
+			label=$n
+		fi
+		for f in "$h"/temp*_input; do
+			[ -r "$f" ] || continue
+			add_sensor "$label" "$(cat "$f" 2>/dev/null)" "$kind"
+			break
+		done
+"""
+NEW_CR8808_HWMON = """		n=$(cat "$h/name" 2>/dev/null)
+		p=""; kind=other; band=""
+		case "$dev" in */phy[0-9]*) p=${dev##*/}; kind=phy; band=$(band_of "$p") ;; esac
+		if [ -n "$p" ]; then
+			label="$band ($p)"
+		else
+			label=$n
+		fi
+		for f in "$h"/temp*_input; do
+			[ -r "$f" ] || continue
+			add_sensor "$label" "$(cat "$f" 2>/dev/null)" "$kind" "$band"
+			break
+		done
+"""
+
+OLD_CR8808_STATUS_HEAD = """		status)
+			band_map
+			build_sensors
+
+			set -- $(cpu_usage)
+"""
+NEW_CR8808_STATUS_HEAD = """		status)
+			band_map
+			build_sensors
+
+			# Architecture row details:
+			# "ARMv8 Cortex-A53 x 2 (1008MHz, CPU 52.0°C, Wi-Fi 48.0/50.0°C)"
+			archlabel=$(cpu_arch_label)
+			freq=$(cpu_freq_mhz 2>/dev/null)
+			if [ -n "$freq" ]; then
+				archdetail="${freq}MHz"
+			else
+				archdetail="-"
+			fi
+			if [ -n "$TEMP_CPU" ]; then
+				archdetail="$archdetail, CPU $(fmt1 "$TEMP_CPU")°C"
+			else
+				archdetail="$archdetail, CPU -"
+			fi
+			archdetail="$archdetail, Wi-Fi $(fmt_temp_or_dash "$TEMP_24")/$(fmt_temp_or_dash "$TEMP_5G")°C"
+
+			set -- $(cpu_usage)
+"""
+
+OLD_CR8808_PRINTF = """			printf '{"cpuusage":"%s","tempinfo":"%s"' "$cpuusage" "$tempinfo"
+			printf ',"cpu":{"usage":%s,"hwe":%s},"sensors":[%s]' "$u" "$h" "$SENSORS_JSON"
+"""
+NEW_CR8808_PRINTF = """			printf '{"cpuusage":"%s","tempinfo":"%s"' "$cpuusage" "$tempinfo"
+			printf ',"archlabel":"%s","archdetail":"%s"' "$archlabel" "$archdetail"
+			printf ',"cpu":{"usage":%s,"hwe":%s},"sensors":[%s]' "$u" "$h" "$SENSORS_JSON"
+"""
+
+
+def patch_cr8808_status(src_dir: Path) -> None:
+    """Add architecture label and realtime clock/temperature detail to cr8808.status."""
+    script = src_dir / CR8808_RPCD
+    if not script.is_file():
+        raise FileNotFoundError(f"qualcommax cr8808 rpcd script not found: {script}")
+    content = script.read_text(encoding="utf-8")
+    if '"archdetail"' in content:
+        print(f"[OK] {script} already provides archlabel/archdetail; skipping.")
+        return
+    replacements = [
+        ("fmt/arch helpers", OLD_CR8808_FMT, NEW_CR8808_FMT),
+        ("band fallback", OLD_CR8808_BAND_FALLBACK, NEW_CR8808_BAND_FALLBACK),
+        ("sensor reset", OLD_CR8808_SENSOR_RESET, NEW_CR8808_SENSOR_RESET),
+        ("add_sensor", OLD_CR8808_ADD_SENSOR, NEW_CR8808_ADD_SENSOR),
+        ("hwmon loop", OLD_CR8808_HWMON, NEW_CR8808_HWMON),
+        ("status head", OLD_CR8808_STATUS_HEAD, NEW_CR8808_STATUS_HEAD),
+        ("status printf", OLD_CR8808_PRINTF, NEW_CR8808_PRINTF),
+    ]
+    for label, old, new in replacements:
+        if old not in content:
+            raise RuntimeError(
+                f"{script} no longer matches expected {label} block; cannot patch Architecture details."
+            )
+        content = content.replace(old, new, 1)
+    script.write_text(content, encoding="utf-8")
+    script.chmod(0o755)
+    print(f"[OK] Patched {script} to emit archlabel/archdetail.")
+
+
+
+CPU_PERF_PKG_DIR = "package/custom/luci-app-cpu-perf"
+CPU_PERF_VIEW = CPU_PERF_PKG_DIR + "/htdocs/luci-static/resources/view/cpu-perf.js"
+CPU_PERF_CONFIG = CPU_PERF_PKG_DIR + "/root/etc/config/cpu-perf"
+CPU_PERF_CLEANUP = CPU_PERF_PKG_DIR + "/root/etc/uci-defaults/97_cpu_perf_cleanup"
+
+CPU_PERF_CONFIG_TEMPLATE = """config main 'config'
+\toption enabled '1'
+"""
+
+CPU_PERF_CLEANUP_SCRIPT = """#!/bin/sh
+# Remove retired luci-app-cpu-perf sections left in preserved /etc/config.
+while uci -q delete cpu-perf.@module[0]; do :; done
+while uci -q delete cpu-perf.@governor[0]; do :; done
+while uci -q delete cpu-perf.@kernel[0]; do :; done
+uci -q commit cpu-perf
+exit 0
+"""
+
+CPU_PERF_ZH_STRINGS = {
+    "CPU Freq Settings": "CPU 性能优化调节设置",
+    "Set CPU Scaling Governor to Max Performance or Balance Mode": "设置路由器的 CPU 性能模式（高性能/均衡省电）",
+    "<h4>Apply for CPU %s.</h4>": "<h4>应用于 CPU %s。</h4>",
+    "CPU Scaling Governor": "CPU 工作模式",
+    "Min Idle CPU Freq": "待机 CPU 最小频率",
+    "Max Turbo Boost CPU Freq": "最大 Turbo Boost CPU 频率",
+    "Expecting: %s": "请输入：%s",
+    "Max CPU Freq cannot be lower than Min CPU Freq.": "最大 CPU 频率不能低于最小 CPU 频率。",
+    "Unsupported device!": "不支持的设备！",
+    "Your device/kernel does not support CPU frequency scaling.": "您的 设备/内核 不支持 CPU 动态调频。",
+}
+
+
+def patch_cpu_perf_ui(src_dir: Path) -> None:
+    """Restyle CPU Performance after ZWRT cpufreq and drop dead options."""
+    pkg_dir = src_dir / CPU_PERF_PKG_DIR
+    view = src_dir / CPU_PERF_VIEW
+    config = src_dir / CPU_PERF_CONFIG
+    cleanup = src_dir / CPU_PERF_CLEANUP
+    po = pkg_dir / "po/zh_Hans/cpu-perf.po"
+    source_view = (
+        Path(__file__).resolve().parent.parent
+        / "scripts/qualcommax-files/cpu-perf.js"
+    )
+    for path in (view, config, po, source_view):
+        if not path.is_file():
+            raise FileNotFoundError(f"required CPU Performance file not found: {path}")
+
+    source_js = source_view.read_text(encoding="utf-8")
+    if view.read_text(encoding="utf-8") != source_js:
+        view.write_text(source_js, encoding="utf-8")
+        print(f"[OK] Replaced {view} with ZWRT cpufreq-style CPU Freq page.")
+    else:
+        print(f"[OK] {view} already uses the ZWRT cpufreq-style page; skipping.")
+
+    if config.read_text(encoding="utf-8") != CPU_PERF_CONFIG_TEMPLATE:
+        config.write_text(CPU_PERF_CONFIG_TEMPLATE, encoding="utf-8")
+        print(f"[OK] Removed unused sections from {config}.")
+    else:
+        print(f"[OK] {config} already minimal; skipping.")
+
+    if not cleanup.exists() or cleanup.read_text(encoding="utf-8") != CPU_PERF_CLEANUP_SCRIPT:
+        cleanup.parent.mkdir(parents=True, exist_ok=True)
+        cleanup.write_text(CPU_PERF_CLEANUP_SCRIPT, encoding="utf-8")
+        cleanup.chmod(0o755)
+        print(f"[OK] Installed {cleanup} to clean stale UCI sections.")
+    else:
+        print(f"[OK] {cleanup} already present; skipping.")
+
+    content = po.read_text(encoding="utf-8")
+    added = []
+    for msgid, msgstr in CPU_PERF_ZH_STRINGS.items():
+        if f'msgid "{msgid}"' in content:
+            continue
+        if content and not content.endswith("\n"):
+            content += "\n"
+        content += f'\nmsgid "{msgid}"\nmsgstr "{msgstr}"\n'
+        added.append(msgid)
+    if added:
+        po.write_text(content, encoding="utf-8")
+        print(f"[OK] Added zh_Hans translations to {po}: {', '.join(added)}")
+    else:
+        print(f"[OK] {po} already contains ZWRT cpufreq-style translations; skipping.")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"Usage: {sys.argv[0]} <qualcommax_dir>", file=sys.stderr)
@@ -209,6 +603,10 @@ def main() -> int:
     patch_sae_compat(src_dir)
     install_cpu_freq_patches(src_dir)
     patch_pbuf_scaling(src_dir)
+    remove_cpu_perf_overview(src_dir)
+    patch_cpu_perf_ui(src_dir)
+    patch_overview_architecture(src_dir)
+    patch_cr8808_status(src_dir)
     return 0
 
 
