@@ -35,6 +35,8 @@ Patches applied to the upstream mix1988/openwrt-qualcommax-nss tree:
      - restyle luci-app-cpu-perf's cpu-perf.js after ZWRT's luci-app-cpufreq
        view (single "CPU Freq Settings" form with one policy tab and
        governor / min-freq / max-freq fields);
+     - rename its menu entry to CPU 性能优化调节 (CPU Freq) and move it from
+       Services to System (admin/system/cpu-perf);
      - drop the unused PCIe ASPM, Conservative governor and Ondemand governor
        sections from the UI and default UCI config, and clean stale sections
        on sysupgrade via uci-defaults.
@@ -514,10 +516,29 @@ def patch_cr8808_status(src_dir: Path) -> None:
 CPU_PERF_PKG_DIR = "package/custom/luci-app-cpu-perf"
 CPU_PERF_VIEW = CPU_PERF_PKG_DIR + "/htdocs/luci-static/resources/view/cpu-perf.js"
 CPU_PERF_CONFIG = CPU_PERF_PKG_DIR + "/root/etc/config/cpu-perf"
+CPU_PERF_MENU = (
+    CPU_PERF_PKG_DIR + "/root/usr/share/luci/menu.d/luci-app-cpu-perf.json"
+)
 CPU_PERF_CLEANUP = CPU_PERF_PKG_DIR + "/root/etc/uci-defaults/97_cpu_perf_cleanup"
 
 CPU_PERF_CONFIG_TEMPLATE = """config main 'config'
 \toption enabled '1'
+"""
+
+CPU_PERF_MENU_JSON = """{
+	"admin/system/cpu-perf": {
+		"title": "CPU Freq",
+		"order": 90,
+		"action": {
+			"type": "view",
+			"path": "cpu-perf"
+		},
+		"depends": {
+			"acl": [ "luci-app-cpu-perf" ],
+			"uci": { "cpu-perf": true }
+		}
+	}
+}
 """
 
 CPU_PERF_CLEANUP_SCRIPT = """#!/bin/sh
@@ -530,6 +551,7 @@ exit 0
 """
 
 CPU_PERF_ZH_STRINGS = {
+    "CPU Freq": "CPU 性能优化调节",
     "CPU Freq Settings": "CPU 性能优化调节设置",
     "Set CPU Scaling Governor to Max Performance or Balance Mode": "设置路由器的 CPU 性能模式（高性能/均衡省电）",
     "<h4>Apply for CPU %s.</h4>": "<h4>应用于 CPU %s。</h4>",
@@ -548,13 +570,14 @@ def patch_cpu_perf_ui(src_dir: Path) -> None:
     pkg_dir = src_dir / CPU_PERF_PKG_DIR
     view = src_dir / CPU_PERF_VIEW
     config = src_dir / CPU_PERF_CONFIG
+    menu = src_dir / CPU_PERF_MENU
     cleanup = src_dir / CPU_PERF_CLEANUP
     po = pkg_dir / "po/zh_Hans/cpu-perf.po"
     source_view = (
         Path(__file__).resolve().parent.parent
         / "scripts/qualcommax-files/cpu-perf.js"
     )
-    for path in (view, config, po, source_view):
+    for path in (view, config, menu, po, source_view):
         if not path.is_file():
             raise FileNotFoundError(f"required CPU Performance file not found: {path}")
 
@@ -570,6 +593,12 @@ def patch_cpu_perf_ui(src_dir: Path) -> None:
         print(f"[OK] Removed unused sections from {config}.")
     else:
         print(f"[OK] {config} already minimal; skipping.")
+
+    if menu.read_text(encoding="utf-8") != CPU_PERF_MENU_JSON:
+        menu.write_text(CPU_PERF_MENU_JSON, encoding="utf-8")
+        print(f"[OK] Moved CPU Freq menu to System and renamed it in {menu}.")
+    else:
+        print(f"[OK] {menu} already uses System -> CPU Freq; skipping.")
 
     if not cleanup.exists() or cleanup.read_text(encoding="utf-8") != CPU_PERF_CLEANUP_SCRIPT:
         cleanup.parent.mkdir(parents=True, exist_ok=True)
