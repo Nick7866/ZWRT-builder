@@ -9,7 +9,7 @@ set -euo pipefail
 #   stage-apk-repo.sh <src_root> <site_dir> <base_url> <profile> <zwrt_sha> <kernel_ver> [zwrt_branch]
 #
 # <src_root> can be either:
-#   - a live ZWRT build dir containing bin/targets/zte/zx279133/packages, bin/packages/aarch64_cortex-a53, public-key.pem
+#   - a live ZWRT build dir containing bin/targets/zte/*/packages, bin/packages/aarch64_cortex-a53, public-key.pem
 #   - or an extracted apk-repo-raw dir with the same layout.
 
 SRC_ROOT="${1:?Missing src_root}"
@@ -18,22 +18,23 @@ BASE_URL="${3:?Missing base_url}"
 PROFILE="${4:?Missing profile}"
 ZWRT_SHA="${5:?Missing zwrt_sha}"
 KERNEL_VER="${6:?Missing kernel_ver}"
-ZWRT_BRANCH="${7:-next}"
+ZWRT_BRANCH="${7:-master}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 rm -rf "$SITE_DIR"
-mkdir -p "$SITE_DIR/targets/zte/zx279133/packages" "$SITE_DIR/packages/aarch64_cortex-a53"
+mkdir -p "$SITE_DIR/packages/aarch64_cortex-a53"
 touch "$SITE_DIR/.nojekyll"
 
-TARGET_PKG_DIR="${SRC_ROOT}/bin/targets/zte/zx279133/packages"
+for TARGET_PKG_DIR in "${SRC_ROOT}"/bin/targets/zte/*/packages; do
+  [ -d "$TARGET_PKG_DIR" ] || continue
+  SUBTARGET="$(basename "$(dirname "$TARGET_PKG_DIR")")"
+  mkdir -p "${SITE_DIR}/targets/zte/${SUBTARGET}/packages"
+  cp -a "${TARGET_PKG_DIR}/." "${SITE_DIR}/targets/zte/${SUBTARGET}/packages/"
+done
+
 ARCH_PKG_DIR="${SRC_ROOT}/bin/packages/aarch64_cortex-a53"
-
-if [ -d "$TARGET_PKG_DIR" ]; then
-  cp -a "${TARGET_PKG_DIR}/." "${SITE_DIR}/targets/zte/zx279133/packages/"
-fi
-
 if [ -d "$ARCH_PKG_DIR" ]; then
   cp -a "${ARCH_PKG_DIR}/." "${SITE_DIR}/packages/aarch64_cortex-a53/"
 fi

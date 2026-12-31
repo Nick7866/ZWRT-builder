@@ -116,24 +116,31 @@ def main() -> int:
     ap.add_argument("--profiles", required=True, help="Comma-separated profile slugs")
     ap.add_argument("--wifi", default="none", choices=("none", "mt76"))
     ap.add_argument("--zwrt-sha", required=True)
-    ap.add_argument("--zwrt-branch", default="next")
+    ap.add_argument("--zwrt-branch", default="master")
     ap.add_argument("--kernel-ver", required=True)
     args = ap.parse_args()
 
-    target_dir = Path(args.zwrt_dir) / "bin/targets/zte/zx279133"
+    reg = json.loads(Path(args.devices).read_text(encoding="utf-8"))
+    by_slug = {d["slug"]: d for d in reg["devices"]}
+
+    profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
+    if not profiles:
+        print("ERROR: Empty profiles list", file=sys.stderr)
+        return 1
+
+    subtargets = {by_slug.get(slug, {}).get("subtarget", "zx279133") for slug in profiles}
+    if len(subtargets) != 1:
+        print(f"ERROR: Profiles span multiple subtargets: {sorted(subtargets)}", file=sys.stderr)
+        return 1
+    subtarget = subtargets.pop()
+
+    target_dir = Path(args.zwrt_dir) / "bin/targets/zte" / subtarget
     out_dir = Path(args.out_dir)
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    reg = json.loads(Path(args.devices).read_text(encoding="utf-8"))
-    by_slug = {d["slug"]: d for d in reg["devices"]}
-
     short_sha = args.zwrt_sha[:8]
-    profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
-    if not profiles:
-        print("ERROR: Empty profiles list", file=sys.stderr)
-        return 1
 
     buildinfo_files = [
         target_dir / name
@@ -175,7 +182,7 @@ def main() -> int:
             slug=slug,
             wifi_mode=dev_wifi,
             zwrt_sha=args.zwrt_sha,
-            zwrt_branch=(args.zwrt_branch.strip() or "next"),
+            zwrt_branch=(args.zwrt_branch.strip() or "master"),
             kernel_ver=args.kernel_ver,
             inner_files=[name for _, name in inner_entries],
         )

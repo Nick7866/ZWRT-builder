@@ -14,7 +14,7 @@ PROFILES_CSV="${4:?Missing profiles_csv}"
 WIFI_MODE="${5:?Missing wifi_mode}"
 ZWRT_SHA="${6:?Missing zwrt_sha}"
 KERNEL_VER="${7:?Missing kernel_ver}"
-ZWRT_BRANCH="${8:-next}"
+ZWRT_BRANCH="${8:-master}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"

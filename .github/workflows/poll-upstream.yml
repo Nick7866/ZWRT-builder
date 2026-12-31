@@ -2,14 +2,14 @@ name: Poll Upstream ZWRT Updates
 
 on:
   schedule:
-    # Poll upstream fxfall/ZWRT@next every hour (at :17 to avoid top-of-hour queue congestion)
+    # Poll upstream fxfall/ZWRT@master every hour (at :17 to avoid top-of-hour queue congestion)
     - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       zwrt_branch:
-        description: "Override upstream branch for this check (empty = repo var AUTO_BUILD_ZWRT_BRANCH or 'next')"
+        description: "Override upstream branch for this check (empty = repo var AUTO_BUILD_ZWRT_BRANCH or 'master')"
         type: string
-        default: "next"
+        default: "master"
       target:
         description: "Override target for this check (empty = repo var AUTO_BUILD_TARGET or 'all')"
         type: string
@@ -34,11 +34,11 @@ concurrency:
 env:
   GH_REPO: ${{ github.repository }}
   ZWRT_REPO: https://github.com/fxfall/ZWRT.git
-  ZWRT_BRANCH: next
+  ZWRT_BRANCH: master
 
 jobs:
   poll:
-    name: Check fxfall/ZWRT@next for New Commits
+    name: Check fxfall/ZWRT@master for New Commits
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
@@ -48,7 +48,7 @@ jobs:
         run: |
           BRANCH="${{ inputs.zwrt_branch }}"
           [ -n "$BRANCH" ] || BRANCH="${{ vars.AUTO_BUILD_ZWRT_BRANCH }}"
-          [ -n "$BRANCH" ] || BRANCH="${ZWRT_BRANCH:-next}"
+          [ -n "$BRANCH" ] || BRANCH="${ZWRT_BRANCH:-master}"
 
           TARGET="${{ inputs.target }}"
           [ -n "$TARGET" ] || TARGET="${{ vars.AUTO_BUILD_TARGET }}"

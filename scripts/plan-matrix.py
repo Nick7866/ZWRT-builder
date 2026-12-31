@@ -34,6 +34,24 @@ def device_source(dev: dict) -> str:
     return dev.get("source", ZWRT_SOURCE)
 
 
+def device_subtarget(dev: dict) -> str:
+    """Upstream ZTE subtarget (zx279133 or zx279132) for a device."""
+    return dev.get("subtarget", "zx279133")
+
+
+def split_by_subtarget(slugs: list[str], by_slug: dict[str, dict]) -> list[tuple[str, list[str]]]:
+    """Split profiles into groups that share one upstream subtarget, preserving order."""
+    groups: dict[str, list[str]] = {}
+    order: list[str] = []
+    for slug in slugs:
+        subtarget = device_subtarget(by_slug[slug])
+        if subtarget not in groups:
+            groups[subtarget] = []
+            order.append(subtarget)
+        groups[subtarget].append(slug)
+    return [(subtarget, groups[subtarget]) for subtarget in order]
+
+
 def load_daily_targets(devices_path: str) -> list[str]:
     """Read daily build device slugs from configs/daily-targets.txt (beside devices.json)."""
     path = Path(devices_path).with_name(DAILY_TARGETS_FILE)
@@ -83,14 +101,22 @@ def main() -> int:
         mode: str,
         profiles: list[str],
         wifi: str,
-        cache_scope: str = "zx279133",
+        cache_scope: str | None = None,
         apk_repo: bool = False,
         source: str = ZWRT_SOURCE,
+        subtarget: str = "zx279133",
     ) -> None:
+        if cache_scope is None:
+            cache_scope = subtarget if source == ZWRT_SOURCE else "qualcommax"
         # Upstream zte_zxslc-sr1010 uses embedded initramfs (no `with-initrd` in FIT recipe).
         # In multi-profile SEPARATE_INITRAMFS builds, rebuild sr1010's initramfs.itb in a quick
         # post-step inside the same job after all packages and the APK repo are staged.
-        sr1010_embedded = mode == "multi" and SR1010_DUALSLOT_SLUG in profiles and source == ZWRT_SOURCE
+        sr1010_embedded = (
+            mode == "multi"
+            and SR1010_DUALSLOT_SLUG in profiles
+            and source == ZWRT_SOURCE
+            and subtarget == "zx279133"
+        )
         jobs.append(
             {
                 "id": job_id,
@@ -98,6 +124,7 @@ def main() -> int:
                 "mode": mode,
                 "profiles": ",".join(profiles),
                 "wifi": wifi,
+                "subtarget": subtarget,
                 "cache_scope": cache_scope,
                 "apk_repo": apk_repo,
                 "build_ib": build_ib,
@@ -105,6 +132,37 @@ def main() -> int:
                 "source": source,
             }
         )
+
+    def add_zwrt_group_jobs(
+        base_id: str,
+        slug_list: list[str],
+        label_fn,
+        wifi: str,
+        apk_repo: bool,
+    ) -> None:
+        parts = split_by_subtarget(slug_list, by_slug)
+        if len(parts) == 1:
+            subtarget, part = parts[0]
+            add_job(
+                job_id=base_id,
+                label=label_fn(subtarget, part),
+                mode="multi",
+                profiles=part,
+                wifi=wifi,
+                apk_repo=apk_repo,
+                subtarget=subtarget,
+            )
+            return
+        for subtarget, part in parts:
+            add_job(
+                job_id=f"{base_id}-{subtarget}",
+                label=label_fn(subtarget, part),
+                mode="multi",
+                profiles=part,
+                wifi=wifi,
+                apk_repo=apk_repo,
+                subtarget=subtarget,
+            )
 
     def add_qualcommax_job(dev: dict, job_id: str) -> None:
         tested_tag = "" if dev["tested_by_maintainer"] else " [untested]"
@@ -117,36 +175,34 @@ def main() -> int:
             cache_scope="qualcommax",
             apk_repo=False,
             source=QUALCOMMAX_SOURCE,
+            subtarget="qualcommax",
         )
 
     if target == "all":
         tag = "mt76 开源" if wifi_driver == "mt76" else "no-wifi"
-        add_job(
-            job_id="all",
-            label=f"All {len(all_slugs)} ZWRT Devices (Per-Device Rootfs, Wi-Fi 6: {tag})",
-            mode="multi",
-            profiles=all_slugs,
-            wifi=wifi_driver,
-            apk_repo=want_apk,
+        add_zwrt_group_jobs(
+            "all",
+            all_slugs,
+            lambda st, part: f"All {len(all_slugs)} ZWRT Devices [{st}] ({len(part)} boards, Per-Device Rootfs, Wi-Fi 6: {tag})",
+            wifi_driver,
+            want_apk,
         )
     elif target == "pon-nowifi":
-        add_job(
-            job_id="pon-nowifi",
-            label=f"PON ONUs without Wi-Fi ({len(pon_nowifi)} boards, incl. F7005MV3)",
-            mode="multi",
-            profiles=pon_nowifi,
-            wifi="none",
-            apk_repo=want_apk,
+        add_zwrt_group_jobs(
+            "pon-nowifi",
+            pon_nowifi,
+            lambda st, part: f"PON ONUs without Wi-Fi [{st}] ({len(part)} boards, incl. F7005MV3)",
+            "none",
+            want_apk,
         )
     elif target == "routers":
         routers = router_dualslot + router_ubi
-        add_job(
-            job_id="routers",
-            label=f"ZTE SR1010 DSA Routers ({len(routers)} boards, Per-Device Rootfs) [untested]",
-            mode="multi",
-            profiles=routers,
-            wifi="none",
-            apk_repo=want_apk,
+        add_zwrt_group_jobs(
+            "routers",
+            routers,
+            lambda st, part: f"ZTE SR1010 DSA Routers [{st}] ({len(part)} boards, Per-Device Rootfs) [untested]",
+            "none",
+            want_apk,
         )
     elif target == "daily":
         daily_slugs = load_daily_targets(args.devices)
@@ -182,17 +238,20 @@ def main() -> int:
                 profiles=[slug],
                 wifi=wifi,
                 apk_repo=(want_apk and idx == first_zwrt_idx),
+                subtarget=device_subtarget(dev),
             )
     elif target == "pon-wifi":
         wifi_boards = pon_wifi + pon_wifi_ath12k
         tag = "mt76 开源" if wifi_driver == "mt76" else "no-wifi"
-        add_job(
-            job_id="pon-wifi",
-            label=f"PON ONUs with Wi-Fi 6/7 ({len(wifi_boards)} boards, MT7916: {tag}) [untested]",
-            mode="multi",
-            profiles=wifi_boards,
-            wifi=wifi_driver,
-            apk_repo=want_apk,
+        add_zwrt_group_jobs(
+            "pon-wifi",
+            wifi_boards,
+            lambda st, part: (
+                f"PON ONUs with Wi-Fi 6/7 [{st}] ({len(part)}/{len(wifi_boards)} boards, "
+                f"MT7916: {tag}) [untested]"
+            ),
+            wifi_driver,
+            want_apk,
         )
     elif target in by_slug:
         dev = by_slug[target]
@@ -208,6 +267,7 @@ def main() -> int:
                 profiles=[target],
                 wifi=wifi_driver,
                 apk_repo=want_apk,
+                subtarget=device_subtarget(dev),
             )
         else:
             tested_tag = "" if dev["tested_by_maintainer"] else " [untested]"
@@ -220,6 +280,7 @@ def main() -> int:
                 profiles=[target],
                 wifi="none",
                 apk_repo=want_apk,
+                subtarget=device_subtarget(dev),
             )
     else:
         valid = ["all", "daily", "pon-nowifi", "pon-wifi", "routers"] + sorted(by_slug.keys())
@@ -237,8 +298,8 @@ def main() -> int:
     for j in jobs:
         print(
             f"  - {j['id']:24s} | src={j['source']:11s} | mode={j['mode']:6s} | wifi={j['wifi']:6s} | "
-            f"apk_repo={str(j['apk_repo']):5s} | sr1010_initrd={str(j['sr1010_embedded_initramfs']):5s} | "
-            f"profiles={j['profiles']}"
+            f"subtarget={j['subtarget']:11s} | apk_repo={str(j['apk_repo']):5s} | "
+            f"sr1010_initrd={str(j['sr1010_embedded_initramfs']):5s} | profiles={j['profiles']}"
         )
     print(f"Deploy Pages: {deploy_pages}")
 

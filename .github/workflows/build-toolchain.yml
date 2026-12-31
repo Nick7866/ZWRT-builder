@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       zwrt_ref:
-        description: "Upstream fxfall/ZWRT branch, tag, or commit SHA (default: next)"
+        description: "Upstream fxfall/ZWRT branch, tag, or commit SHA (default: master)"
         type: string
-        default: "next"
+        default: "master"
       force_rebuild:
         description: "Rebuild even if toolchain cache already exists"
         type: boolean
@@ -45,7 +45,7 @@ jobs:
 
       - name: Clone upstream fxfall/ZWRT (shallow)
         env:
-          ZWRT_REF: ${{ inputs.zwrt_ref || 'next' }}
+          ZWRT_REF: ${{ inputs.zwrt_ref || 'master' }}
         run: |
           sudo mkdir -p /workdir
           sudo chown "$(id -u):$(id -g)" /workdir
@@ -177,7 +177,7 @@ jobs:
           {
             echo "### ZWRT Toolchain Cache Summary"
             echo "- **Runner**: \`ubuntu-24.04\` (x86_64)"
-            echo "- **Upstream ZWRT**: \`${{ inputs.zwrt_ref || 'next' }}\` @ \`${{ steps.meta.outputs.zwrt_short_sha }}\` (Linux \`${{ steps.meta.outputs.kernel_version }}\`)"
+            echo "- **Upstream ZWRT**: \`${{ inputs.zwrt_ref || 'master' }}\` @ \`${{ steps.meta.outputs.zwrt_short_sha }}\` (Linux \`${{ steps.meta.outputs.kernel_version }}\`)"
             echo "- **Toolchain Key**: \`${{ steps.meta.outputs.toolchain_key }}\`"
             echo "- **Already Cached**: \`${{ steps.check.outputs.exists }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

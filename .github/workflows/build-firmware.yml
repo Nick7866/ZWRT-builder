@@ -55,9 +55,9 @@ on:
           - mt76
           - none
       zwrt_ref:
-        description: "Upstream fxfall/ZWRT branch, tag, or commit SHA (default: next)"
+        description: "Upstream fxfall/ZWRT branch, tag, or commit SHA (default: master)"
         type: string
-        default: "next"
+        default: "master"
       publish_release:
         description: "Publish firmware images to GitHub Releases"
         type: boolean
@@ -168,7 +168,7 @@ jobs:
 
       - name: Shallow clone upstream fxfall/ZWRT to pin exact commit SHA
         env:
-          ZWRT_REF: ${{ inputs.zwrt_ref || 'next' }}
+          ZWRT_REF: ${{ inputs.zwrt_ref || 'master' }}
         run: |
           sudo mkdir -p /workdir
           sudo chown "$(id -u):$(id -g)" /workdir
@@ -247,7 +247,7 @@ jobs:
       - name: Finalize plan outputs
         id: plan
         env:
-          ZWRT_REF: ${{ inputs.zwrt_ref || 'next' }}
+          ZWRT_REF: ${{ inputs.zwrt_ref || 'master' }}
           ZWRT_SHA: ${{ steps.meta.outputs.zwrt_sha }}
           QUALCOMMAX_SHORT_SHA: ${{ steps.qca-keys.outputs.qualcommax_short_sha }}
         run: |
@@ -267,7 +267,7 @@ jobs:
           fi
           PUBLISH_RELEASE="${{ inputs.publish_release }}"
           [ -n "$PUBLISH_RELEASE" ] || PUBLISH_RELEASE="true"
-          ZWRT_BRANCH="next"
+          ZWRT_BRANCH="master"
           if git ls-remote --exit-code --heads "$ZWRT_REPO" "refs/heads/${ZWRT_REF}" >/dev/null 2>&1; then
             ZWRT_BRANCH="$ZWRT_REF"
           else
@@ -275,10 +275,10 @@ jobs:
               git ls-remote --heads "$ZWRT_REPO" 2>/dev/null \
                 | awk -v sha="$ZWRT_SHA" '$1 == sha { sub("^refs/heads/", "", $2); print $2 }'
             )"
-            if printf '%s\n' "$MATCHED_BRANCH" | grep -Fxq "next"; then
-              ZWRT_BRANCH="next"
-            elif printf '%s\n' "$MATCHED_BRANCH" | grep -Fxq "master"; then
+            if printf '%s\n' "$MATCHED_BRANCH" | grep -Fxq "master"; then
               ZWRT_BRANCH="master"
+            elif printf '%s\n' "$MATCHED_BRANCH" | grep -Fxq "next"; then
+              ZWRT_BRANCH="next"
             elif [ -n "$MATCHED_BRANCH" ]; then
               ZWRT_BRANCH="$(printf '%s\n' "$MATCHED_BRANCH" | head -n1)"
             fi
@@ -635,6 +635,7 @@ jobs:
             --mode "${{ matrix.mode }}" \
             --profiles "${{ matrix.profiles }}" \
             --wifi "${{ matrix.wifi }}" \
+            --subtarget "${{ matrix.subtarget }}" \
             --apk-repo "${{ matrix.apk_repo }}" \
             --build-ib "${{ matrix.build_ib }}" \
             --out "$CFG_FILE"
@@ -862,6 +863,7 @@ jobs:
             python3 scripts/gen-apk-repo-list.py \
               --zwrt-dir "$ZWRT_DIR" \
               --base-url "$PAGES_URL" \
+              --target "zte/${{ matrix.subtarget }}" \
               --wifi "$WIFI_MODE"
             rm -f /tmp/apk-probe.config
           fi
@@ -883,6 +885,8 @@ jobs:
             grep -q '^# CONFIG_KERNEL_DEBUG_INFO is not set' .config
             grep -q '^CONFIG_PACKAGE_firewall4=y' .config
             ! grep -Eq '^CONFIG_PACKAGE_firewall=[ym]$' .config
+            grep -q '^CONFIG_PACKAGE_luci-app-zte-oc=y' .config || { echo "FAIL: luci-app-zte-oc (NPU/CCI frequency control) not selected"; exit 1; }
+            grep -q '^CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y' .config || { echo "FAIL: luci-i18n-zte-oc-zh-cn not selected"; exit 1; }
             if [ '${BUILD_MODE}' = 'multi' ]; then
               grep -q '^CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config
             fi
@@ -899,6 +903,7 @@ jobs:
             python3 scripts/gen-apk-repo-list.py \
               --zwrt-dir "$ZWRT_DIR" \
               --base-url "$PAGES_URL" \
+              --target "zte/${{ matrix.subtarget }}" \
               --wifi "$WIFI_MODE"
           fi
 
@@ -1088,22 +1093,25 @@ jobs:
           python3 scripts/gen-apk-repo-list.py \
             --zwrt-dir "$ZWRT_DIR" \
             --base-url "$PAGES_URL" \
+            --target "zte/${{ matrix.subtarget }}" \
             --wifi "${{ matrix.wifi }}" \
             --verify "$ZWRT_DIR/files/etc/apk/repositories.d/zwrt-builder.list" || true
           mkdir -p /tmp/apk-repo-upload
+          TARGET_PKG_REL="bin/targets/zte/${{ matrix.subtarget }}/packages"
           ITEMS=()
-          [ -d "$ZWRT_DIR/bin/targets/zte/zx279133/packages" ] && ITEMS+=("bin/targets/zte/zx279133/packages")
+          [ -d "$ZWRT_DIR/${TARGET_PKG_REL}" ] && ITEMS+=("${TARGET_PKG_REL}")
           [ -d "$ZWRT_DIR/bin/packages/aarch64_cortex-a53" ] && ITEMS+=("bin/packages/aarch64_cortex-a53")
           [ -f "$ZWRT_DIR/public-key.pem" ] && ITEMS+=("public-key.pem")
           if [ ${#ITEMS[@]} -eq 0 ]; then
             echo "ERROR: No APK repository directories found under $ZWRT_DIR" >&2
             exit 1
           fi
-          tar -C "$ZWRT_DIR" -cf /tmp/apk-repo-upload/apk-repo-raw.tar "${ITEMS[@]}"
+          APK_TAR="apk-repo-raw-${{ matrix.subtarget }}.tar"
+          tar -C "$ZWRT_DIR" -cf "/tmp/apk-repo-upload/${APK_TAR}" "${ITEMS[@]}"
           printf 'APK_SOURCE_JOB=%s\n' "${{ matrix.id }}" > /tmp/apk-repo-upload/apk-repo-meta.env
-          APK_COUNT="$(find "$ZWRT_DIR/bin/targets/zte/zx279133/packages" "$ZWRT_DIR/bin/packages/aarch64_cortex-a53" -type f -name '*.apk' 2>/dev/null | wc -l)"
-          APK_MB="$(du -sm /tmp/apk-repo-upload/apk-repo-raw.tar | awk '{print $1}')"
-          echo "[OK] Packed ${APK_COUNT} .apk files into apk-repo-raw.tar (~${APK_MB} MiB)."
+          APK_COUNT="$(find "$ZWRT_DIR/${TARGET_PKG_REL}" "$ZWRT_DIR/bin/packages/aarch64_cortex-a53" -type f -name '*.apk' 2>/dev/null | wc -l)"
+          APK_MB="$(du -sm "/tmp/apk-repo-upload/${APK_TAR}" | awk '{print $1}')"
+          echo "[OK] Packed ${APK_COUNT} .apk files into ${APK_TAR} (~${APK_MB} MiB)."
           if [ "$APK_MB" -gt 900 ]; then
             echo "::warning::APK repo archive is ${APK_MB} MiB (>900 MiB), approaching the 1 GiB GitHub Pages limit!"
           fi
@@ -1113,7 +1121,7 @@ jobs:
         if: matrix.apk_repo == true
         uses: actions/upload-artifact@v4
         with:
-          name: apk-repo-raw
+          name: apk-repo-raw-${{ matrix.subtarget }}
           path: /tmp/apk-repo-upload/*
           retention-days: 1
 
@@ -1363,11 +1371,12 @@ jobs:
       - name: Checkout ZWRT-builder
         uses: actions/checkout@v4
 
-      - name: Download raw APK repository artifact
+      - name: Download raw APK repository artifacts
         uses: actions/download-artifact@v4
         with:
-          name: apk-repo-raw
+          pattern: apk-repo-raw-*
           path: /tmp/apk-repo-download
+          merge-multiple: true
 
       - name: Stage GitHub Pages site (Releases + Commit SHA + Package Tree)
         env:
@@ -1375,7 +1384,15 @@ jobs:
         run: |
           rm -rf /tmp/apk-raw /tmp/pages-site
           mkdir -p /tmp/apk-raw
-          tar -C /tmp/apk-raw -xf /tmp/apk-repo-download/apk-repo-raw.tar
+          shopt -s nullglob
+          APK_TARS=(/tmp/apk-repo-download/apk-repo-raw-*.tar)
+          if [ ${#APK_TARS[@]} -eq 0 ]; then
+            echo "ERROR: No raw APK repository archives found" >&2
+            exit 1
+          fi
+          for tar_file in "${APK_TARS[@]}"; do
+            tar -C /tmp/apk-raw -xf "$tar_file"
+          done
           APK_SOURCE_JOB="${{ needs.plan.outputs.target }}"
           if [ -f /tmp/apk-repo-download/apk-repo-meta.env ]; then
             # shellcheck disable=SC1091

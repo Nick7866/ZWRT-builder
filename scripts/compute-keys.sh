@@ -53,6 +53,7 @@ RULES_MK_BLOB="$(git_obj_hash rules.mk)"
 CONFIG_BUILD_IN_BLOB="$(git_obj_hash config/Config-build.in)"
 ZTE_TARGET_MK_BLOB="$(git_obj_hash target/linux/zte/Makefile)"
 ZX279133_TARGET_MK_BLOB="$(git_obj_hash target/linux/zte/zx279133/target.mk)"
+ZX279132_TARGET_MK_BLOB="$(git_obj_hash target/linux/zte/zx279132/target.mk)"
 
 FEEDS_HASH="$(sha256sum "$ZWRT_DIR/feeds.conf.default" | cut -c1-16)"
 KERNEL_HASH="$(printf '%s' "$KERNEL_BLOB" | sha256sum | cut -c1-12)"
@@ -92,7 +93,7 @@ else
 fi
 
 TOOLCHAIN_HASH="$(
-  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\ndocker-ubuntu2404-x86_64-%s\n' \
+  printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\ndocker-ubuntu2404-x86_64-%s\n' \
     "$TOOLS_TREE" \
     "$TOOLCHAIN_TREE" \
     "$KERNEL_PATCHVER" \
@@ -104,6 +105,7 @@ TOOLCHAIN_HASH="$(
     "$CONFIG_BUILD_IN_BLOB" \
     "$ZTE_TARGET_MK_BLOB" \
     "$ZX279133_TARGET_MK_BLOB" \
+    "$ZX279132_TARGET_MK_BLOB" \
     "$TOOLS_FLAGS_HASH" \
     "$DOCKER_ENV_HASH" \
     | sha256sum \
