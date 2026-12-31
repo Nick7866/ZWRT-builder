@@ -10,6 +10,8 @@ Current patches:
 
 from __future__ import annotations
 
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -69,6 +71,42 @@ def patch_ubinize_image(zwrt_dir: Path) -> None:
     print(f"[OK] Patched {target} to handle '=' in --part image paths (PER_DEVICE_ROOTFS).")
 
 
+
+MT7996_BACKPORTS_PATCH = "317-mt7996-match-mac80211-backports-6.18-and-wed.patch"
+
+
+def install_mt7996_backports_618_patch(zwrt_dir: Path) -> None:
+    """Backport upstream PR #807 for mt76 d51a5f8f on mac80211 6.18.67.
+
+    Upstream master currently selects kmod-mt7996e for G100S-17N3 (and
+    ALL_KMODS builds it everywhere), but mt76 d51a5f8f uses AP/beacon/QoS
+    APIs newer than the packaged backports-6.18.67. PR #807 adds a
+    self-contained compatibility patch limited to mt7996.
+    """
+    patch_dir = zwrt_dir / "package" / "kernel" / "mt76" / "patches"
+    if not patch_dir.is_dir():
+        print(f"[WARN] mt76 patch directory not found: {patch_dir}; skipping PR #807 patch.")
+        return
+
+    dst = patch_dir / MT7996_BACKPORTS_PATCH
+    if dst.exists():
+        print(f"[OK] {dst.name} already present; skipping PR #807 patch.")
+        return
+
+    src = Path(__file__).resolve().parent / "upstream-patches" / MT7996_BACKPORTS_PATCH
+    if not src.is_file():
+        raise FileNotFoundError(f"Bundled upstream patch not found: {src}")
+
+    shutil.copyfile(src, dst)
+    makefile = zwrt_dir / "package" / "kernel" / "mt76" / "Makefile"
+    text = makefile.read_text(encoding="utf-8")
+    match = re.search(r"^PKG_RELEASE:=(\d+)$", text, flags=re.MULTILINE)
+    if match and int(match.group(1)) < 7:
+        text = text[:match.start()] + "PKG_RELEASE:=7" + text[match.end():]
+        makefile.write_text(text, encoding="utf-8")
+    print(f"[OK] Installed upstream PR #807 mt7996 backports-6.18 compatibility patch ({dst.name}).")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"Usage: {sys.argv[0]} <zwrt_dir>", file=sys.stderr)
@@ -76,6 +114,7 @@ def main() -> int:
 
     zwrt_dir = Path(sys.argv[1])
     patch_ubinize_image(zwrt_dir)
+    install_mt7996_backports_618_patch(zwrt_dir)
     return 0
 
 
