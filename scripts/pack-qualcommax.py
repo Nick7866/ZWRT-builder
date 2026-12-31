@@ -118,7 +118,7 @@ def main() -> int:
             "      x 2 (1008MHz, CPU 52.0°C, Wi-Fi 48.0/50.0°C)，随概览轮询刷新。",
             "  - ZMesh: 已集成 fxfall/zmesh（zmeshd / zmeshd-ir / zmesh-ctl /",
             "      luci-app-zmesh），LuCI 入口为 Network -> Mesh Network。",
-            "  - Wi-Fi: 使用完整版 wpad-openssl（支持 EAP、802.11k/v）；已修复上游",
+            "  - Wi-Fi: 使用完整版 wpad-mbedtls（支持 EAP、802.11k/v）；已修复上游",
             "      wifi-scripts 不识别 sae-compat 导致 5G 无法启动的问题。",
             "  - LuCI 主题: 已保留 Argon 主题（luci-theme-argon 源码随构建注入）。",
             "  - 已移除旧版 NSS/mac80211 MESH 组网、FRR 路由组网、IPTV、ZeroTier",
