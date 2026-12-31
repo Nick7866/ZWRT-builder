@@ -12,13 +12,13 @@ Patches applied to the upstream mix1988/openwrt-qualcommax-nss tree:
      Port kuncy7/openwrt-nss-edma's IPQ5018 CPU frequency scaling fixes:
        - detour the CPU through GPLL0 while the CPU PLL relocks;
        - drive the IPQ5018 CPU PLL with the Stromer Plus reset/relock path;
-       - add 480, 720, 1104, 1200 and 1296 MHz operating points alongside the
-         rated 1008 MHz OPP (480/720/1008/1104/1200/1296 MHz available to schedutil).
+       - add 504, 768, 1104, 1200 and 1320 MHz operating points alongside the
+         rated 1008 MHz OPP (504/768/1008/1104/1200/1320 MHz available to schedutil).
   3. package/kernel/mac80211/files/qca-nss-pbuf.init and pbuf.uci:
      Add the optional pbuf.opt.scaling_max_freq boot-time CPU clock cap from
      kuncy7/openwrt-nss-edma, stop shipping scaling_governor=performance by
      default (so the kernel's schedutil scales across the available
-     480/720/1008/1104/1200/1296 MHz OPPs), and install a
+     504/768/1008/1104/1200/1320 MHz OPPs), and install a
      one-time uci-defaults migration that removes the old "performance" value
      from preserved /etc/config/pbuf on sysupgrade.
   4. LuCI Overview cleanup and Architecture row (RAX3000Q build only):
@@ -61,8 +61,8 @@ NEW_BLOCK = """\tcase 'psk3-mixed':
 
 SCALING_MAX_FREQ_FUNC = """
 # A ceiling for the CPU clock, in kHz, written to every cpufreq policy:
-# 1008000 keeps an IPQ5018 or IPQ5000 at its rated clock, off the 1296 MHz
-# OPP, for a chip that does not hold 1296 MHz at the fixed 1.1 V
+# 1008000 keeps an IPQ5018 or IPQ5000 at its rated clock, off the 1320 MHz
+# OPP, for a chip that does not hold 1320 MHz at the fixed 1.1 V
 # (kuncy7/openwrt-nss-edma#78). Unset, the governor uses every OPP.
 set_scaling_max_freq() {
 
@@ -91,7 +91,7 @@ set_scaling_max_freq() {
 
 OLD_PBUF_UCI_LINE = "  option scaling_governor 'performance'\n"
 NEW_PBUF_UCI_LINES = """  # Unset by default: CPU governor/min/max defaults are managed by
-  # luci-app-cpu-perf (schedutil, 480000..1008000 kHz). Uncomment to force
+  # luci-app-cpu-perf (schedutil, 504000..1008000 kHz). Uncomment to force
   # a specific governor from pbuf instead.
   # option scaling_governor 'performance'
   # Optional boot-time ceiling for the CPU clock in kHz. Unset leaves the
@@ -529,7 +529,7 @@ CPU_PERF_CONFIG_TEMPLATE = """config main 'config'
 
 config cpu_freq_policy 'policy0'
 \toption scaling_governor 'schedutil'
-\toption scaling_min_freq '480000'
+\toption scaling_min_freq '504000'
 \toption scaling_max_freq '1008000'
 """
 
@@ -551,13 +551,13 @@ CPU_PERF_MENU_JSON = """{
 
 CPU_PERF_CLEANUP_SCRIPT = """#!/bin/sh
 # Remove retired luci-app-cpu-perf sections left in preserved /etc/config and
-# seed missing default policy settings (schedutil, 480 MHz min, 1008 MHz max).
+# seed missing default policy settings (schedutil, 504 MHz min, 1008 MHz max).
 while uci -q delete cpu-perf.@module[0]; do :; done
 while uci -q delete cpu-perf.@governor[0]; do :; done
 while uci -q delete cpu-perf.@kernel[0]; do :; done
 [ -n "$(uci -q get cpu-perf.policy0)" ] || uci set cpu-perf.policy0='cpu_freq_policy'
 [ -n "$(uci -q get cpu-perf.policy0.scaling_governor)" ] || uci set cpu-perf.policy0.scaling_governor='schedutil'
-[ -n "$(uci -q get cpu-perf.policy0.scaling_min_freq)" ] || uci set cpu-perf.policy0.scaling_min_freq='480000'
+[ -n "$(uci -q get cpu-perf.policy0.scaling_min_freq)" ] || uci set cpu-perf.policy0.scaling_min_freq='504000'
 [ -n "$(uci -q get cpu-perf.policy0.scaling_max_freq)" ] || uci set cpu-perf.policy0.scaling_max_freq='1008000'
 uci -q commit cpu-perf
 exit 0
