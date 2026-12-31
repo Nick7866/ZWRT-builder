@@ -885,8 +885,8 @@ jobs:
             grep -q '^# CONFIG_KERNEL_DEBUG_INFO is not set' .config
             grep -q '^CONFIG_PACKAGE_firewall4=y' .config
             ! grep -Eq '^CONFIG_PACKAGE_firewall=[ym]$' .config
-            grep -q '^CONFIG_PACKAGE_luci-app-zte-oc=y' .config || { echo "FAIL: luci-app-zte-oc (NPU/CCI frequency control) not selected"; exit 1; }
-            grep -q '^CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y' .config || { echo "FAIL: luci-i18n-zte-oc-zh-cn not selected"; exit 1; }
+            grep -q '^CONFIG_PACKAGE_luci-app-zte-oc=y' .config || { echo 'FAIL: luci-app-zte-oc NPU/CCI frequency control not selected'; exit 1; }
+            grep -q '^CONFIG_PACKAGE_luci-i18n-zte-oc-zh-cn=y' .config || { echo 'FAIL: luci-i18n-zte-oc-zh-cn not selected'; exit 1; }
             if [ '${BUILD_MODE}' = 'multi' ]; then
               grep -q '^CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config
             fi
