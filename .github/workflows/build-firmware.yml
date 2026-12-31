@@ -939,6 +939,7 @@ jobs:
             grep -q "cr8808.archlabel" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js || { echo "FAIL: overview Architecture row patch missing"; exit 1; }
             ! grep -q "cr8808.tempinfo" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js || { echo "FAIL: duplicate temperature row still rendered"; exit 1; }
             grep -q "archdetail" target/linux/qualcommax/base-files/usr/libexec/rpcd/cr8808 || { echo "FAIL: cr8808 archdetail missing"; exit 1; }
+            grep -q "0x51:0x801" target/linux/qualcommax/base-files/usr/libexec/rpcd/cr8808 || { echo "FAIL: IPQ5018 CPU architecture mapping missing"; exit 1; }
             grep -q "^CONFIG_PACKAGE_zmeshd=y" .config || { echo "FAIL: zmeshd not selected"; exit 1; }
             grep -q "^CONFIG_PACKAGE_zmesh-ctl=y" .config || { echo "FAIL: zmesh-ctl not selected"; exit 1; }
             grep -q "^CONFIG_PACKAGE_luci-app-zmesh=y" .config || { echo "FAIL: luci-app-zmesh not selected"; exit 1; }

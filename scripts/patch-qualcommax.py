@@ -307,15 +307,17 @@ def patch_overview_architecture(src_dir: Path) -> None:
 CR8808_ARCH_HELPERS = r"""
 # --- architecture label + realtime CPU frequency -----------------------------
 cpu_arch_label() {
-	local arch part cores label
+	local arch impl part cores label
 	[ -r "$PROC/cpuinfo" ] || return 0
 	cores=$(grep -c '^processor[[:space:]]*:' "$PROC/cpuinfo" 2>/dev/null)
 	arch=$(awk -F: '/^CPU architecture[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$PROC/cpuinfo" 2>/dev/null)
+	impl=$(awk -F: '/^CPU implementer[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }' "$PROC/cpuinfo" 2>/dev/null)
 	part=$(awk -F: '/^CPU part[[:space:]]*:/ { gsub(/[[:space:]]/, "", $2); print tolower($2); exit }' "$PROC/cpuinfo" 2>/dev/null)
 	[ -n "$arch" ] || arch=8
-	case "$part" in
-		0xd03) label="ARMv${arch} Cortex-A53" ;;
-		0xc09) label="ARMv${arch} Cortex-A9" ;;
+	case "${impl}:${part}" in
+		# IPQ5018 reports Qualcomm MIDR 0x51/0x801 (Cortex-A53 core)
+		0x41:0xd03|0x51:0x801) label="ARMv${arch} Cortex-A53" ;;
+		0x41:0xc09) label="ARMv${arch} Cortex-A9" ;;
 		*) label="" ;;
 	esac
 	[ -n "$label" ] && [ "$cores" -gt 0 ] && printf '%s x %s' "$label" "$cores"
