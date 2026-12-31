@@ -926,12 +926,12 @@ jobs:
             grep -q "^CONFIG_PACKAGE_firewall4=y" .config
             grep -q "^CONFIG_PACKAGE_curl=y" .config
             grep -q "^CONFIG_PACKAGE_luci-app-cpu-perf=y" .config || { echo "FAIL: luci-app-cpu-perf not selected"; exit 1; }
-            grep -q "option scaling_governor 'schedutil'" package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: default CPU governor is not schedutil"; exit 1; }
-            grep -q "option scaling_min_freq '504000'" package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: default minimum CPU frequency is not 504 MHz"; exit 1; }
-            grep -q "option scaling_max_freq '1008000'" package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: default maximum CPU frequency is not 1008 MHz"; exit 1; }
-            grep -q "scaling_governor='schedutil'" package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup || { echo "FAIL: CPU policy migration missing default governor"; exit 1; }
-            grep -q "scaling_min_freq='504000'" package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup || { echo "FAIL: CPU policy migration missing default minimum frequency"; exit 1; }
-            grep -q "scaling_max_freq='1008000'" package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup || { echo "FAIL: CPU policy migration missing default maximum frequency"; exit 1; }
+            grep -q "option scaling_governor .schedutil." package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: default CPU governor is not schedutil"; exit 1; }
+            grep -q "option scaling_min_freq .504000." package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: default minimum CPU frequency is not 504 MHz"; exit 1; }
+            grep -q "option scaling_max_freq .1008000." package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: default maximum CPU frequency is not 1008 MHz"; exit 1; }
+            grep -q "scaling_governor=.schedutil." package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup || { echo "FAIL: CPU policy migration missing default governor"; exit 1; }
+            grep -q "scaling_min_freq=.504000." package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup || { echo "FAIL: CPU policy migration missing default minimum frequency"; exit 1; }
+            grep -q "scaling_max_freq=.1008000." package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup || { echo "FAIL: CPU policy migration missing default maximum frequency"; exit 1; }
             [ ! -e package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/status/include/19_cpu-perf.js ] || { echo "FAIL: cpu-perf overview include still present"; exit 1; }
             [ -f package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js ] || { echo "FAIL: cpu-perf LuCI page missing"; exit 1; }
             grep -q "CPU Freq Settings" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: ZWRT cpufreq-style CPU Freq page missing"; exit 1; }
