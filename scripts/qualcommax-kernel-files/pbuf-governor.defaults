@@ -1,6 +1,6 @@
 #!/bin/sh
 # Older pbuf.uci set scaling_governor=performance, which pins IPQ5018 at the
-# 1320 MHz OPP once the 1320 MHz operating point exists. Drop that legacy value
+# highest OPP. Drop that legacy value
 # once and leave the kernel's default schedutil (or the LuCI CPU Performance
 # settings) in charge. Any other governor set by hand stays untouched.
 

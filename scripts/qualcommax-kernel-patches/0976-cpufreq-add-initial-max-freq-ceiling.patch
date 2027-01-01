@@ -1,0 +1,75 @@
+From: ZWRT Builder <noreply@localhost>
+Subject: [PATCH] cpufreq: allow a DT initial max-frequency ceiling
+
+Add support for an optional "linux,initial-max-freq-khz" property on the
+CPU device tree node. When a new cpufreq policy is created, clamp
+policy->max and its max QoS request to this frequency if it is a valid
+value inside the policy range, without changing cpuinfo.max_freq.
+
+This lets a board start with a safe frequency ceiling while leaving the
+higher OPPs visible and selectable from userspace through sysfs later.
+---
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -23,6 +23,7 @@
+ #include <linux/kernel_stat.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
++#include <linux/of.h>
+ #include <linux/pm_qos.h>
+ #include <linux/slab.h>
+ #include <linux/string_choices.h>
+@@ -1380,11 +1381,31 @@
+ 	kfree(policy);
+ }
+ 
++static int cpufreq_get_initial_max_freq(unsigned int cpu, u32 *max_freq)
++{
++	struct device_node *cpu_np;
++	u32 freq;
++	int ret;
++
++	cpu_np = of_get_cpu_node(cpu, NULL);
++	if (!cpu_np)
++		return -ENODEV;
++
++	ret = of_property_read_u32(cpu_np, "linux,initial-max-freq-khz", &freq);
++	of_node_put(cpu_np);
++	if (ret)
++		return ret;
++
++	*max_freq = freq;
++	return 0;
++}
++
+ static int cpufreq_policy_online(struct cpufreq_policy *policy,
+ 				 unsigned int cpu, bool new_policy)
+ {
+ 	unsigned long flags;
+ 	unsigned int j;
++	u32 initial_max_freq;
+ 	int ret;
+ 
+ 	guard(cpufreq_policy_write)(policy);
+@@ -1476,6 +1497,21 @@
+ 			goto out_destroy_policy;
+ 		}
+ 
++		/*
++		 * Allow a platform to keep the boot-time ceiling below the
++		 * highest OPP while leaving cpuinfo.max_freq and the sysfs
++		 * interface able to select the faster operating points later.
++		 */
++		if (!cpufreq_get_initial_max_freq(cpu, &initial_max_freq) &&
++		    initial_max_freq >= policy->min &&
++		    initial_max_freq <= policy->max) {
++			policy->max = initial_max_freq;
++			ret = freq_qos_update_request(policy->max_freq_req,
++						      policy->max);
++			if (ret < 0)
++				goto out_destroy_policy;
++		}
++
+ 		blocking_notifier_call_chain(&cpufreq_policy_notifier_list,
+ 				CPUFREQ_CREATE_POLICY, policy);
+ 	} else {

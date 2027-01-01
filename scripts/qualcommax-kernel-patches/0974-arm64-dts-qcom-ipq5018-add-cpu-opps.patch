@@ -1,16 +1,16 @@
 From: Stanislaw Pal <kuncy7@gmail.com>
-Subject: [PATCH] arm64: dts: qcom: ipq5018: add 504, 768, 1104, 1200 and 1320 MHz CPU OPPs
+Subject: [PATCH] arm64: dts: qcom: ipq5018: add 504, 768, 1104, 1200, 1320, 1416 and 1512 MHz CPU OPPs
 
 With the PLL change parked on GPLL0 (0973), the CPU can move between
 operating points. Besides the rated 1008 MHz, add 504 MHz, 768 MHz and
-1104 MHz around it, plus 1200 MHz and 1320 MHz as boost points, so
-schedutil has finer steps under idle and load. 504 MHz, 768 MHz,
-1008 MHz, 1104 MHz, 1200 MHz and 1320 MHz are all integer multiples of
-the 24 MHz XO (L = 21, 32, 42, 46, 50 and 55), so the Stromer Plus PLL
-can relock cleanly at every OPP. The mux driver puts the CPU back on
-the PLL after every rate change, so an operating point served by GPLL0,
-such as the 800 MHz one 0912 removed, would leave the clock framework
-and the hardware disagreeing.
+1104 MHz around it, plus 1200 MHz, 1320 MHz, 1416 MHz and 1512 MHz as
+boost points, so schedutil has finer steps under idle and load. All
+these rates are integer multiples of the 24 MHz XO (L = 21, 32, 42, 46,
+50, 55, 59 and 63), so the Stromer Plus PLL can relock cleanly at every
+OPP. The mux driver puts the CPU back on the PLL after every rate
+change, so an operating point served by GPLL0, such as the 800 MHz one
+0912 removed, would leave the clock framework and the hardware
+disagreeing.
 
 The boards have no CPU regulator, so the voltage stays at 1.1 V at all
 rates. The cpu-thermal passive trip at 100 C throttles through cpufreq.
@@ -19,7 +19,7 @@ Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
 ---
 --- a/arch/arm64/boot/dts/qcom/ipq5018.dtsi
 +++ b/arch/arm64/boot/dts/qcom/ipq5018.dtsi
-@@ -94,11 +94,41 @@
+@@ -94,11 +94,53 @@
  		compatible = "operating-points-v2";
  		opp-shared;
  
@@ -55,6 +55,18 @@ Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
 +
 +		opp-1320000000 {
 +			opp-hz = /bits/ 64 <1320000000>;
++			opp-microvolt = <1100000>;
++			clock-latency-ns = <200000>;
++		};
++
++		opp-1416000000 {
++			opp-hz = /bits/ 64 <1416000000>;
++			opp-microvolt = <1100000>;
++			clock-latency-ns = <200000>;
++		};
++
++		opp-1512000000 {
++			opp-hz = /bits/ 64 <1512000000>;
 +			opp-microvolt = <1100000>;
 +			clock-latency-ns = <200000>;
 +		};

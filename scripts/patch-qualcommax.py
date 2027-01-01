@@ -8,19 +8,20 @@ Patches applied to the upstream mix1988/openwrt-qualcommax-nss tree:
      baseline in mix1988/openwrt-qualcommax-nss does not handle it. Treat it as
      the existing 'sae-mixed' / psk-sae mode so hostapd receives valid key
      management and passphrase parameters.
-  2. target/linux/qualcommax/patches-6.18/0973..0975:
+  2. target/linux/qualcommax/patches-6.18/0973..0976:
      Port kuncy7/openwrt-nss-edma's IPQ5018 CPU frequency scaling fixes:
        - detour the CPU through GPLL0 while the CPU PLL relocks;
        - drive the IPQ5018 CPU PLL with the Stromer Plus reset/relock path;
-       - add 504, 768, 1104, 1200 and 1320 MHz operating points alongside the
-         rated 1008 MHz OPP (504/768/1008/1104/1200/1320 MHz available to schedutil).
+       - add 504, 768, 1104, 1200, 1320, 1416 and 1512 MHz operating points
+         alongside the rated 1008 MHz OPP;
+       - cap the initial max QoS request from DT so boot stays at or below
+         1008 MHz until luci-app-cpu-perf applies the configured policy.
   3. package/kernel/mac80211/files/qca-nss-pbuf.init and pbuf.uci:
      Add the optional pbuf.opt.scaling_max_freq boot-time CPU clock cap from
      kuncy7/openwrt-nss-edma, stop shipping scaling_governor=performance by
-     default (so the kernel's schedutil scales across the available
-     504/768/1008/1104/1200/1320 MHz OPPs), and install a
-     one-time uci-defaults migration that removes the old "performance" value
-     from preserved /etc/config/pbuf on sysupgrade.
+     default (so the kernel's schedutil scales across the available OPPs), and
+     install a one-time uci-defaults migration that removes the old
+     "performance" value from preserved /etc/config/pbuf on sysupgrade.
   4. LuCI Overview cleanup and Architecture row (RAX3000Q build only):
      - remove luci-app-cpu-perf's status-overview include (19_cpu-perf.js) so
        the separate "CPU Frequency" block disappears while the Services ->
@@ -39,7 +40,9 @@ Patches applied to the upstream mix1988/openwrt-qualcommax-nss tree:
        Services to System (admin/system/cpu-perf);
      - drop the unused PCIe ASPM, Conservative governor and Ondemand governor
        sections from the UI and default UCI config, and clean stale sections
-       on sysupgrade via uci-defaults.
+       on sysupgrade via uci-defaults;
+     - cap the cpu-perf stop/reset ceiling at 1008 MHz and order min/max
+       writes so raising above the default ceiling works.
 """
 from __future__ import annotations
 
@@ -61,9 +64,10 @@ NEW_BLOCK = """\tcase 'psk3-mixed':
 
 SCALING_MAX_FREQ_FUNC = """
 # A ceiling for the CPU clock, in kHz, written to every cpufreq policy:
-# 1008000 keeps an IPQ5018 or IPQ5000 at its rated clock, off the 1320 MHz
-# OPP, for a chip that does not hold 1320 MHz at the fixed 1.1 V
-# (kuncy7/openwrt-nss-edma#78). Unset, the governor uses every OPP.
+# 1008000 keeps an IPQ5018 or IPQ5000 at its rated clock, off the boost
+# OPPs, for a chip that does not hold the highest clock at the fixed 1.1 V
+# (kuncy7/openwrt-nss-edma#78). Unset, the governor uses every OPP
+# below the kernel's initial ceiling.
 set_scaling_max_freq() {
 
   local max_freq policy
@@ -129,10 +133,10 @@ def install_cpu_freq_patches(src_dir: Path) -> None:
     target_dir = src_dir / "target/linux/qualcommax/patches-6.18"
     if not target_dir.is_dir():
         raise FileNotFoundError(f"qualcommax 6.18 patch directory not found: {target_dir}")
-    patches = sorted(source_dir.glob("097[345]-*.patch"))
-    if len(patches) != 3:
+    patches = sorted(source_dir.glob("097[3456]-*.patch"))
+    if len(patches) != 4:
         raise RuntimeError(
-            f"expected 3 IPQ5018 CPU frequency patches in {source_dir}, found {len(patches)}"
+            f"expected 4 IPQ5018 CPU frequency patches in {source_dir}, found {len(patches)}"
         )
     for src in patches:
         dst = target_dir / src.name
@@ -515,6 +519,32 @@ def patch_cr8808_status(src_dir: Path) -> None:
     print(f"[OK] Patched {script} to emit archlabel/archdetail.")
 
 
+CPU_INITIAL_MAX_FREQ_DTS = (
+    "target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/"
+    "ipq5018-rax3000q.dts"
+)
+CPU_INITIAL_MAX_FREQ_KHZ = 1008000
+
+
+def patch_cpu_initial_max_freq(src_dir: Path) -> None:
+    """Keep boot-time cpufreq at the rated 1008 MHz OPP on RAX3000Q."""
+    dts = src_dir / CPU_INITIAL_MAX_FREQ_DTS
+    if not dts.is_file():
+        raise FileNotFoundError(f"RAX3000Q board DTS not found: {dts}")
+    content = dts.read_text(encoding="utf-8")
+    if "linux,initial-max-freq-khz" in content:
+        print(f"[OK] {dts} already caps the initial CPU frequency; skipping.")
+        return
+    if content and not content.endswith("\n"):
+        content += "\n"
+    content += (
+        "\n&cpu0 {\n"
+        f"\tlinux,initial-max-freq-khz = <{CPU_INITIAL_MAX_FREQ_KHZ}>;\n"
+        "};\n"
+    )
+    dts.write_text(content, encoding="utf-8")
+    print(f"[OK] Added initial CPU max frequency ceiling to {dts}.")
+
 
 CPU_PERF_PKG_DIR = "package/custom/luci-app-cpu-perf"
 CPU_PERF_VIEW = CPU_PERF_PKG_DIR + "/htdocs/luci-static/resources/view/cpu-perf.js"
@@ -523,6 +553,7 @@ CPU_PERF_MENU = (
     CPU_PERF_PKG_DIR + "/root/usr/share/luci/menu.d/luci-app-cpu-perf.json"
 )
 CPU_PERF_CLEANUP = CPU_PERF_PKG_DIR + "/root/etc/uci-defaults/97_cpu_perf_cleanup"
+CPU_PERF_INIT = CPU_PERF_PKG_DIR + "/root/etc/init.d/cpu-perf"
 
 CPU_PERF_CONFIG_TEMPLATE = """config main 'config'
 \toption enabled '1'
@@ -585,12 +616,17 @@ def patch_cpu_perf_ui(src_dir: Path) -> None:
     config = src_dir / CPU_PERF_CONFIG
     menu = src_dir / CPU_PERF_MENU
     cleanup = src_dir / CPU_PERF_CLEANUP
+    init = src_dir / CPU_PERF_INIT
     po = pkg_dir / "po/zh_Hans/cpu-perf.po"
     source_view = (
         Path(__file__).resolve().parent.parent
         / "scripts/qualcommax-files/cpu-perf.js"
     )
-    for path in (view, config, menu, po, source_view):
+    source_init = (
+        Path(__file__).resolve().parent.parent
+        / "scripts/qualcommax-files/cpu-perf.init"
+    )
+    for path in (view, config, menu, init, po, source_view, source_init):
         if not path.is_file():
             raise FileNotFoundError(f"required CPU Performance file not found: {path}")
 
@@ -600,6 +636,15 @@ def patch_cpu_perf_ui(src_dir: Path) -> None:
         print(f"[OK] Replaced {view} with ZWRT cpufreq-style CPU Freq page.")
     else:
         print(f"[OK] {view} already uses the ZWRT cpufreq-style page; skipping.")
+
+    source_init_content = source_init.read_text(encoding="utf-8")
+    if init.read_text(encoding="utf-8") != source_init_content:
+        init.write_text(source_init_content, encoding="utf-8")
+        init.chmod(0o755)
+        print(f"[OK] Patched {init} for safe frequency ordering and reset ceiling.")
+    else:
+        init.chmod(0o755)
+        print(f"[OK] {init} already has safe frequency handling; skipping.")
 
     if config.read_text(encoding="utf-8") != CPU_PERF_CONFIG_TEMPLATE:
         config.write_text(CPU_PERF_CONFIG_TEMPLATE, encoding="utf-8")
@@ -644,6 +689,7 @@ def main() -> int:
     src_dir = Path(sys.argv[1])
     patch_sae_compat(src_dir)
     install_cpu_freq_patches(src_dir)
+    patch_cpu_initial_max_freq(src_dir)
     patch_pbuf_scaling(src_dir)
     remove_cpu_perf_overview(src_dir)
     patch_cpu_perf_ui(src_dir)

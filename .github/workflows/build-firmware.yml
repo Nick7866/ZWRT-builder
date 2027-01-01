@@ -944,6 +944,10 @@ jobs:
             ! grep -q "admin/services/cpu-perf" package/custom/luci-app-cpu-perf/root/usr/share/luci/menu.d/luci-app-cpu-perf.json || { echo "FAIL: CPU Freq menu still under Services"; exit 1; }
             grep -q "CPU Freq" package/custom/luci-app-cpu-perf/root/usr/share/luci/menu.d/luci-app-cpu-perf.json || { echo "FAIL: CPU Freq menu title missing"; exit 1; }
             [ -x package/custom/luci-app-cpu-perf/root/etc/uci-defaults/97_cpu_perf_cleanup ] || { echo "FAIL: CPU Performance UCI cleanup script missing"; exit 1; }
+            [ -x package/custom/luci-app-cpu-perf/root/etc/init.d/cpu-perf ] || { echo "FAIL: CPU Performance init script missing"; exit 1; }
+            grep -q "max_freq=1008000" package/custom/luci-app-cpu-perf/root/etc/init.d/cpu-perf || { echo "FAIL: CPU Performance reset ceiling missing"; exit 1; }
+            grep -q "scaling_max_current_freq" package/custom/luci-app-cpu-perf/root/etc/init.d/cpu-perf || { echo "FAIL: CPU Performance safe frequency ordering missing"; exit 1; }
+            grep -q "linux,initial-max-freq-khz = <1008000>;" target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-rax3000q.dts || { echo "FAIL: boot-time CPU frequency ceiling missing from DTS"; exit 1; }
             grep -q "cr8808.archlabel" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js || { echo "FAIL: overview Architecture row patch missing"; exit 1; }
             ! grep -q "cr8808.tempinfo" feeds/luci/modules/luci-mod-status/htdocs/luci-static/resources/view/status/include/10_system.js || { echo "FAIL: duplicate temperature row still rendered"; exit 1; }
             grep -q "archdetail" target/linux/qualcommax/base-files/usr/libexec/rpcd/cr8808 || { echo "FAIL: cr8808 archdetail missing"; exit 1; }
@@ -951,12 +955,14 @@ jobs:
             grep -q "^CONFIG_PACKAGE_zmeshd=y" .config || { echo "FAIL: zmeshd not selected"; exit 1; }
             grep -q "^CONFIG_PACKAGE_zmesh-ctl=y" .config || { echo "FAIL: zmesh-ctl not selected"; exit 1; }
             grep -q "^CONFIG_PACKAGE_luci-app-zmesh=y" .config || { echo "FAIL: luci-app-zmesh not selected"; exit 1; }
-            for p in 0973-clk-qcom-apss-ipq6018-detour-the-IPQ5018-CPU-through-GPLL0-on-a-rate-change.patch 0974-arm64-dts-qcom-ipq5018-add-504-768-1104-1200-1320-MHz-OPPs.patch 0975-clk-qcom-apss-ipq-pll-relock-the-IPQ5018-PLL-from-reset-on-a-rate-change.patch; do
+            for p in 0973-clk-qcom-apss-ipq6018-detour-the-IPQ5018-CPU-through-GPLL0-on-a-rate-change.patch 0974-arm64-dts-qcom-ipq5018-add-cpu-opps.patch 0975-clk-qcom-apss-ipq-pll-relock-the-IPQ5018-PLL-from-reset-on-a-rate-change.patch 0976-cpufreq-add-initial-max-freq-ceiling.patch; do
               [ -f "target/linux/qualcommax/patches-6.18/$p" ] || { echo "FAIL: missing CPU frequency patch $p"; exit 1; }
             done
-            for opp in opp-504000000 opp-768000000 opp-1008000000 opp-1104000000 opp-1200000000 opp-1320000000; do
-              grep -q "$opp" target/linux/qualcommax/patches-6.18/0974-arm64-dts-qcom-ipq5018-add-504-768-1104-1200-1320-MHz-OPPs.patch || { echo "FAIL: missing CPU OPP $opp"; exit 1; }
+            for opp in opp-504000000 opp-768000000 opp-1008000000 opp-1104000000 opp-1200000000 opp-1320000000 opp-1416000000 opp-1512000000; do
+              grep -q "$opp" target/linux/qualcommax/patches-6.18/0974-arm64-dts-qcom-ipq5018-add-cpu-opps.patch || { echo "FAIL: missing CPU OPP $opp"; exit 1; }
             done
+            grep -q "linux,initial-max-freq-khz" target/linux/qualcommax/patches-6.18/0976-cpufreq-add-initial-max-freq-ceiling.patch || { echo "FAIL: initial CPU max frequency patch missing DT property"; exit 1; }
+            grep -q "freq_qos_update_request" target/linux/qualcommax/patches-6.18/0976-cpufreq-add-initial-max-freq-ceiling.patch || { echo "FAIL: initial CPU max frequency patch does not update max QoS request"; exit 1; }
             grep -Fq "set_scaling_max_freq()" package/kernel/mac80211/files/qca-nss-pbuf.init || { echo "FAIL: scaling_max_freq support missing"; exit 1; }
             grep -q "^  set_scaling_max_freq$" package/kernel/mac80211/files/qca-nss-pbuf.init || { echo "FAIL: scaling_max_freq not called in start"; exit 1; }
             [ -f package/kernel/mac80211/files/pbuf-governor.defaults ] || { echo "FAIL: pbuf governor migration missing"; exit 1; }
@@ -1348,7 +1354,7 @@ jobs:
             echo "- \`zwrt-zte_g7715v5-<sha>.zip\`：采用高通 QCN9224 Wi-Fi 7 开源 \`ath12k\` 驱动（上游板型内置 \`kmod-ath12k\` + \`ath12k-firmware-qcn9274\` + \`wpad-openssl\`）。"
             echo "- \`zte_f7615mv3\` 因上游首阶段暂缓 \`sysupgrade.bin\` 生成，其整合包内仅含 \`initramfs.itb\` 内存引导镜像。"
             if [ "$HAS_QUALCOMMAX" = "true" ]; then
-              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`；已保留 Argon 主题、改用带 EAP/802.11k/v 支持的 \`wpad-mbedtls\`、修复 \`sae-compat\` 兼容模式；已加入 IPQ5018 CPU 调频（504/768/1008/1104/1200/1320 MHz 六档频点，默认 schedutil、待机最小 504 MHz、最大 Turbo Boost 1008 MHz；CPUFreq 补丁 + pbuf scaling_max_freq + \`luci-app-cpu-perf\` 调频页，页面样式改为 ZWRT cpufreq 风格、入口移至系统栏并命名为 CPU 性能优化调节，同时移除无用的 PCIe ASPM、Ondemand、Conservative 配置项）及 ZMesh（\`zmeshd\` / \`zmesh-ctl\` / \`luci-app-zmesh\`）；概览页已隐藏独立 CPU Frequency 区块及重复的温度行，架构行改为显示实时 CPU 频率/温度与 2.4G/5G Wi-Fi 温度；并移除旧 MESH、FRR、IPTV、ZeroTier 与 OpenVPN 软件包。"
+              echo "- \`zwrt-cmcc_rax3000q-<sha>.zip\`：AX3000Q / RAX3000Q(QY) 固件，源码为 mix1988/openwrt-qualcommax-nss（ath11k 开源 Wi-Fi + NSS），包含 \`*-squashfs-sysupgrade.bin\` 与 \`*-squashfs-factory.ubi\`；已保留 Argon 主题、改用带 EAP/802.11k/v 支持的 \`wpad-mbedtls\`、修复 \`sae-compat\` 兼容模式；已加入 IPQ5018 CPU 调频（504/768/1008/1104/1200/1320/1416/1512 MHz 八档频点，开机与服务重置上限保持 1008 MHz，默认 schedutil、待机最小 504 MHz、最大 Turbo Boost 1008 MHz，更高频点可手动选择；CPUFreq 补丁 + pbuf scaling_max_freq + \`luci-app-cpu-perf\` 调频页，页面样式改为 ZWRT cpufreq 风格、入口移至系统栏并命名为 CPU 性能优化调节，同时移除无用的 PCIe ASPM、Ondemand、Conservative 配置项）及 ZMesh（\`zmeshd\` / \`zmesh-ctl\` / \`luci-app-zmesh\`）；概览页已隐藏独立 CPU Frequency 区块及重复的温度行，架构行改为显示实时 CPU 频率/温度与 2.4G/5G Wi-Fi 温度；并移除旧 MESH、FRR、IPTV、ZeroTier 与 OpenVPN 软件包。"
             fi
             if [ "$DEPLOY_PAGES" = "true" ]; then
               echo ""
