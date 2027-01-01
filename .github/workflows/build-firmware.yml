@@ -936,6 +936,8 @@ jobs:
             [ -f package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js ] || { echo "FAIL: cpu-perf LuCI page missing"; exit 1; }
             grep -q "CPU Freq Settings" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: ZWRT cpufreq-style CPU Freq page missing"; exit 1; }
             grep -q "CPU Scaling Governor" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: CPU Frequency controls missing"; exit 1; }
+            ! grep -q "GHz" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: CPU Frequency page still mixes GHz units"; exit 1; }
+            grep -q "Math.round(freq / 1000)" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: CPU Frequency page does not render MHz units"; exit 1; }
             ! grep -Eqi "pcie_aspm|pcieAspm|conservative|ondemand" package/custom/luci-app-cpu-perf/htdocs/luci-static/resources/view/cpu-perf.js || { echo "FAIL: removed CPU Performance UI options still present"; exit 1; }
             ! grep -Eqi "pcie_aspm|conservative|ondemand" package/custom/luci-app-cpu-perf/root/etc/config/cpu-perf || { echo "FAIL: removed CPU Performance config sections still present"; exit 1; }
             grep -q "admin/system/cpu-perf" package/custom/luci-app-cpu-perf/root/usr/share/luci/menu.d/luci-app-cpu-perf.json || { echo "FAIL: CPU Freq menu not moved to System"; exit 1; }

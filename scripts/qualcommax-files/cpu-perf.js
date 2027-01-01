@@ -30,9 +30,7 @@ return view.extend({
 	freqFormat(freq) {
 		if (!freq)
 			return '-';
-		return (freq >= 1000000)
-			? (freq / 1000000) + ' ' + _('GHz')
-			: (freq / 1000) + ' ' + _('MHz');
+		return Math.round(freq / 1000) + ' ' + _('MHz');
 	},
 
 	handleServiceAction(action) {
